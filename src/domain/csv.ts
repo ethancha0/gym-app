@@ -338,37 +338,44 @@ function weightInLb(weight: number | null, unit: WeightUnit): number | null {
 }
 
 /**
- * Writes workouts as the old app's CSV, newest workout first like its exports.
- * An end time equal to the start time (an import that had none) is written empty.
+ * One workout's rows as strings, in CSV_COLUMNS order (no quoting). Shared by
+ * the CSV export and the Google Sheets sync, so both have the same columns.
+ * An end time equal to the start time (an import that had none) is left empty.
  */
+export function workoutCells(w: ExportWorkout): string[][] {
+  const start = formatCsvDate(w.startedAt);
+  const end =
+    w.finishedAt && w.finishedAt.getTime() !== w.startedAt.getTime()
+      ? formatCsvDate(w.finishedAt)
+      : '';
+  return w.sets.map((s) => {
+    const values: Record<Column, string> = {
+      'Workout Start': start,
+      'Workout End': end,
+      Exercise: s.exerciseName,
+      Weight: formatNumber(weightInLb(s.weight, s.weightUnit)),
+      Reps: formatNumber(s.reps),
+      Notes: s.notes ?? '',
+      Kcal: '',
+      Distance: '',
+      Duration: formatNumber(s.durationSeconds),
+      Category: s.category,
+      Name: w.name ?? '',
+      Bodyweight: '',
+      'Set type': s.isWarmup ? 'warmup' : 'normal',
+    };
+    return CSV_COLUMNS.map((c) => values[c]);
+  });
+}
+
+/** Writes workouts as the old app's CSV, newest workout first like its exports. */
 export function buildWorkoutCsv(workouts: ExportWorkout[]): string {
   const lines = [CSV_COLUMNS.join(',')];
   const ordered = [...workouts].sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime());
-
   for (const w of ordered) {
-    const start = formatCsvDate(w.startedAt);
-    const end =
-      w.finishedAt && w.finishedAt.getTime() !== w.startedAt.getTime()
-        ? formatCsvDate(w.finishedAt)
-        : '';
-    for (const s of w.sets) {
-      const values: Record<Column, string> = {
-        'Workout Start': start,
-        'Workout End': end,
-        Exercise: s.exerciseName,
-        Weight: formatNumber(weightInLb(s.weight, s.weightUnit)),
-        Reps: formatNumber(s.reps),
-        Notes: s.notes ?? '',
-        Kcal: '',
-        Distance: '',
-        Duration: formatNumber(s.durationSeconds),
-        Category: s.category,
-        Name: w.name ?? '',
-        Bodyweight: '',
-        'Set type': s.isWarmup ? 'warmup' : 'normal',
-      };
+    for (const cells of workoutCells(w)) {
       lines.push(
-        CSV_COLUMNS.map((c) => (QUOTED_COLUMNS.has(c) ? quote(values[c]) : values[c])).join(','),
+        cells.map((v, i) => (QUOTED_COLUMNS.has(CSV_COLUMNS[i]) ? quote(v) : v)).join(','),
       );
     }
   }

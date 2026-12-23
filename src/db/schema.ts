@@ -142,6 +142,25 @@ export const sets = sqliteTable(
   ],
 );
 
+// Small app-wide values, one row per key (e.g. the Google Sheets web app URL).
+// Keys are listed where they're used (src/db/repositories/sheets-sync.ts).
+export const settings = sqliteTable('settings', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+});
+
+// Finished workouts waiting to be sent to Google Sheets: an outbox. Rows are
+// added when a workout finishes and deleted once the sheet confirms it has
+// them, so a workout finished with no signal is sent later.
+export const sheetOutbox = sqliteTable('sheet_outbox', {
+  workoutId: integer('workout_id')
+    .primaryKey()
+    .references(() => workouts.id, { onDelete: 'cascade' }),
+  queuedAt: integer('queued_at', { mode: 'timestamp_ms' })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
 // Relations don't change the database; they tell Drizzle's query API how
 // tables connect, so we can load a routine *with* its exercises in one call.
 export const routinesRelations = relations(routines, ({ many }) => ({

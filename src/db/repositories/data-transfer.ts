@@ -1,4 +1,4 @@
-import { asc, count, isNotNull } from 'drizzle-orm';
+import { and, asc, count, inArray, isNotNull } from 'drizzle-orm';
 
 import { db } from '@/db/client';
 import { exercises, sets, workouts } from '@/db/schema';
@@ -7,6 +7,7 @@ import {
   categoryForMuscle,
   cleanExerciseName,
   normalizeExerciseName,
+  type ExportWorkout,
   type ImportWorkout,
   type ParsedImport,
 } from '@/domain/csv';
@@ -192,10 +193,14 @@ export function runImport(plan: ImportPlan) {
 
 // ─── Export ─────────────────────────────────────────────────────────────────
 
-/** Every finished workout's logged sets, as CSV text in the old app's format. */
-export async function buildExportCsv() {
+/**
+ * Finished workouts with their logged sets, ready for the CSV or the sheet.
+ * Pass ids to load only those (still only if finished); each result keeps its id.
+ */
+export async function loadExportWorkouts(ids?: number[]) {
+  const finished = isNotNull(workouts.finishedAt);
   const rows = await db.query.workouts.findMany({
-    where: isNotNull(workouts.finishedAt),
+    where: ids ? and(finished, inArray(workouts.id, ids)) : finished,
     with: {
       routine: { columns: { name: true } },
       sets: {
@@ -206,24 +211,26 @@ export async function buildExportCsv() {
     },
   });
 
-  const csv = buildWorkoutCsv(
-    rows
-      .filter((w) => w.sets.length > 0)
-      .map((w) => ({
-        startedAt: w.startedAt,
-        finishedAt: w.finishedAt,
-        name: w.name ?? w.routine?.name ?? null,
-        sets: w.sets.map((s) => ({
-          exerciseName: s.exercise.name,
-          category: s.exercise.importCategory ?? categoryForMuscle(s.exercise.primaryMuscle),
-          weight: s.weight,
-          weightUnit: s.weightUnit,
-          reps: s.reps,
-          isWarmup: s.isWarmup,
-          notes: s.notes,
-          durationSeconds: s.durationSeconds,
-        })),
-      })),
-  );
-  return { csv, workoutCount: rows.filter((w) => w.sets.length > 0).length };
+  return rows.map((w): ExportWorkout & { id: number } => ({
+    id: w.id,
+    startedAt: w.startedAt,
+    finishedAt: w.finishedAt,
+    name: w.name ?? w.routine?.name ?? null,
+    sets: w.sets.map((s) => ({
+      exerciseName: s.exercise.name,
+      category: s.exercise.importCategory ?? categoryForMuscle(s.exercise.primaryMuscle),
+      weight: s.weight,
+      weightUnit: s.weightUnit,
+      reps: s.reps,
+      isWarmup: s.isWarmup,
+      notes: s.notes,
+      durationSeconds: s.durationSeconds,
+    })),
+  }));
+}
+
+/** Every finished workout's logged sets, as CSV text in the old app's format. */
+export async function buildExportCsv() {
+  const withSets = (await loadExportWorkouts()).filter((w) => w.sets.length > 0);
+  return { csv: buildWorkoutCsv(withSets), workoutCount: withSets.length };
 }

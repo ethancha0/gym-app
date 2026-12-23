@@ -10,6 +10,7 @@ import { useEffect } from 'react';
 import { isLocalAccount, verifyAppleCredential } from '@/auth/apple';
 import { DatabaseGate } from '@/db/database-gate';
 import { currentUserQuery } from '@/db/repositories/users';
+import { useSheetsAutoSync } from '@/lib/sheets-sync';
 import { navTheme, sheetOptions } from '@/theme/navigation';
 
 export default function RootLayout() {
@@ -33,6 +34,9 @@ function RootNavigator() {
   const user = signedInUsers[0];
   const appleUserId = user?.appleUserId;
 
+  // Sends workouts that haven't reached Google Sheets yet (if set up).
+  useSheetsAutoSync(!!user);
+
   // Once per sign-in: sign out if the Apple ID revoked access to this app.
   useEffect(() => {
     if (appleUserId && !isLocalAccount(appleUserId)) verifyAppleCredential(appleUserId);
@@ -45,14 +49,14 @@ function RootNavigator() {
       {/* Protected routes: a screen only exists while its guard is true.
           Signing out removes every app screen from history, so "back"
           can't return to them. */}
-      <Stack.Protected guard={!user}>
+      <Stack.Protected guard={!user} redirectTo="index">
         <Stack.Screen name="sign-in" options={{ headerShown: false }} />
       </Stack.Protected>
 
-      <Stack.Protected guard={!!user}>
+      <Stack.Protected guard={!!user} redirectTo="sign-in">
         {/* "/" redirects to /today (src/app/index.tsx). It's inside the guard
-            so that, signed out, "/" is blocked and the router falls back to
-            the first allowed screen: sign-in. */}
+            so that, signed out, "/" is blocked and `redirectTo` sends the
+            router to sign-in. */}
         <Stack.Screen name="index" options={{ headerShown: false }} />
         {/* The tab bar is one screen; full-screen flows push on top of it. */}
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
@@ -68,6 +72,7 @@ function RootNavigator() {
         />
         <Stack.Screen name="settings" options={{ title: 'Settings' }} />
         <Stack.Screen name="your-data" options={{ title: 'Your Data' }} />
+        <Stack.Screen name="google-sheets" options={{ title: 'Google Sheets' }} />
         <Stack.Screen name="gallery" options={{ title: 'Component Gallery' }} />
         <Stack.Screen name="gallery-sheet" options={sheetOptions} />
         <Stack.Screen name="dev-db" options={{ title: 'Database' }} />

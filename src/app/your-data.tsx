@@ -1,3 +1,5 @@
+import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
+import { router } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, View } from 'react-native';
 
@@ -13,6 +15,7 @@ import {
   runImport,
   type ImportPlan,
 } from '@/db/repositories/data-transfer';
+import { readSheetsStatus, sheetsSettingsQuery } from '@/db/repositories/sheets-sync';
 import { CsvFormatError, parseWorkoutCsv } from '@/domain/csv';
 import { pickCsvText, shareCsv } from '@/lib/csv-files';
 
@@ -29,6 +32,8 @@ export default function YourDataScreen() {
   const [counts, setCounts] = useState<Counts | null>(null);
   const [busy, setBusy] = useState<'export' | 'import' | null>(null);
   const [preview, setPreview] = useState<{ fileName: string; plan: ImportPlan } | null>(null);
+  const { data: sheetsRows } = useLiveQuery(sheetsSettingsQuery());
+  const sheets = readSheetsStatus(sheetsRows);
 
   const refreshCounts = useCallback(() => {
     getDataCounts().then(setCounts);
@@ -108,6 +113,21 @@ export default function YourDataScreen() {
           title="Export CSV"
           onPress={busy ? undefined : exportCsv}
           trailing={busy === 'export' ? <ActivityIndicator /> : undefined}
+        />
+      </GroupedList>
+
+      <GroupedList
+        header="Automatic Backup"
+        footer={
+          sheets.lastError ??
+          'Send each workout to a Google Sheet when you finish it, so a copy lives off this phone.'
+        }
+      >
+        <ListRow
+          title="Google Sheets"
+          value={sheets.url ? (sheets.lastError ? 'Error' : 'On') : 'Off'}
+          chevron
+          onPress={() => router.push('/google-sheets')}
         />
       </GroupedList>
 

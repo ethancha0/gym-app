@@ -34,7 +34,8 @@ export async function shareCsv(csv: string) {
   const stamp = formatCsvDate(new Date()).slice(0, 10);
   const file = new File(Paths.cache, `workouts-${stamp}.csv`);
   file.create({ overwrite: true });
-  file.write(csv);
+  // Async: sharing before this finishes would export an empty or partial file.
+  await file.write(csv);
   await Sharing.shareAsync(file.uri, {
     mimeType: 'text/csv',
     UTI: 'public.comma-separated-values-text',

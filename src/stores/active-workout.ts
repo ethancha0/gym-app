@@ -12,6 +12,7 @@ import {
   getWorkoutWithSets,
   updateSet,
 } from '@/db/repositories/workouts';
+import { onWorkoutFinished } from '@/lib/sheets-sync';
 
 // In-memory working copy of the workout that's open on screen.
 //
@@ -217,6 +218,9 @@ export const useActiveWorkout = create<State & Actions>()((set, get) => ({
     if (workoutId == null) return false;
     const saved = await finishWorkout(workoutId);
     set(initialState);
+    // Not awaited: the workout is saved locally either way, and a slow or
+    // missing connection shouldn't hold up closing the screen.
+    if (saved) onWorkoutFinished(workoutId).catch(() => {});
     return saved;
   },
 
