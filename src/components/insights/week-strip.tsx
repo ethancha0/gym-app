@@ -1,28 +1,44 @@
-import { View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
 import { Card } from '@/components/ui/card';
 import { AppText } from '@/components/ui/text';
+import { isSameDay, weekDays } from '@/domain/week';
 import { cn } from '@/lib/utils';
 
-/** Sunday to Saturday of this week; days with a workout are filled. */
-export function WeekStrip({ workoutDates, now }: { workoutDates: Date[]; now: Date }) {
+type WeekStripProps = {
+  workoutDates: Date[];
+  now: Date;
+  /** The day whose workouts are showing. */
+  selected: Date;
+  onSelect: (day: Date) => void;
+};
+
+/**
+ * Sunday to Saturday of this week; days with a workout are filled. Tap a day
+ * to select it. Days that haven't happened yet can't be tapped.
+ */
+export function WeekStrip({ workoutDates, now, selected, onSelect }: WeekStripProps) {
   const done = new Set(workoutDates.map((d) => d.toDateString()));
-  const days = Array.from(
-    { length: 7 },
-    (_, i) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay() + i),
-  );
   return (
-    <Card className="flex-row justify-between">
-      {days.map((day) => {
+    <Card className="flex-row px-2 py-2.5">
+      {weekDays(now).map((day) => {
         const trained = done.has(day.toDateString());
-        const today = day.toDateString() === now.toDateString();
+        const today = isSameDay(day, now);
+        const isSelected = isSameDay(day, selected);
+        const future = day > now;
         const name = day.toLocaleDateString('en-US', { weekday: 'long' });
         return (
-          <View
+          <Pressable
             key={day.getTime()}
-            accessible
+            onPress={() => onSelect(day)}
+            disabled={future}
+            role="button"
             accessibilityLabel={`${name}${today ? ', today' : ''}${trained ? ', trained' : ''}`}
-            className="items-center gap-1.5"
+            accessibilityState={{ selected: isSelected, disabled: future }}
+            className={cn(
+              'flex-1 items-center gap-1.5 rounded-input py-1.5',
+              isSelected ? 'bg-surface-raised' : 'active:bg-surface-raised',
+            )}
           >
             <AppText variant="footnote" tone={today ? 'accent' : 'secondary'}>
               {name[0]}
@@ -45,7 +61,7 @@ export function WeekStrip({ workoutDates, now }: { workoutDates: Date[]; now: Da
                 {day.getDate()}
               </AppText>
             </View>
-          </View>
+          </Pressable>
         );
       })}
     </Card>

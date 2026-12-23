@@ -19,6 +19,15 @@ Expo Go picks up a new version the next time the app is opened with a connection
 - Only libraries bundled in Expo Go work. The `runtimeVersion` policy in `app.json` is `sdkVersion` (`exposdk:58.0.0`), the runtime Expo Go accepts.
 - After upgrading the Expo SDK, the QR code's `runtimeVersion` changes to match (e.g. `exposdk%3A59.0.0`).
 
+## The installed app (sideloaded with AltStore)
+
+A standalone build signed with a free Apple ID, separate from Expo Go and with its own data. Pushing to `main` updates it too, through the `sideload` channel: the app downloads the update when it's opened and runs it the next time it's opened.
+
+An update only reaches the app if the native side hasn't changed. These need a new `.ipa`, installed **over** the old one with **+** in AltStore (deleting the app deletes its workouts):
+
+- upgrading the Expo SDK, or adding or upgrading a library with native code
+- changing the icon, splash screen, name, or other native settings in `app.json` / `app.config.ts`
+
 This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
 
 ## Get started

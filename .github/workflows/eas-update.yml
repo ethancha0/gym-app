@@ -1,5 +1,6 @@
 # Publishes the app to EAS Update on every push to main, so the Expo Go QR
-# code in the README always runs what's on GitHub. Needs an EXPO_TOKEN repo
+# code in the README and the app sideloaded on the phone both run what's on
+# GitHub. Needs an EXPO_TOKEN repo
 # secret (expo.dev → Account settings → Access tokens).
 name: EAS Update
 
@@ -48,6 +49,7 @@ jobs:
       - run: npx expo lint
       - run: npx tsc --noEmit
       - run: npm test -- --ci
+        id: tests
 
       - name: Publish update
         # The commit message goes through an env var, not straight into the
@@ -56,4 +58,18 @@ jobs:
           MESSAGE: ${{ github.event.head_commit.message || 'Manual publish' }}
         run: >
           eas update --channel preview --environment preview --platform ios
+          --message "$MESSAGE" --non-interactive
+
+      # The sideloaded app has its own channel and is bundled again with
+      # EXPO_PUBLIC_FREE_BUILD (see app.config.ts). It only reaches the phone
+      # if the installed .ipa has the same native hash ("Runtime version" in
+      # this step's output). `!cancelled()`: still runs if the one above failed
+      # to publish, but not if lint, types or tests did.
+      - name: Publish update for the sideloaded app
+        if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
+        env:
+          EXPO_PUBLIC_FREE_BUILD: '1'
+          MESSAGE: ${{ github.event.head_commit.message || 'Manual publish' }}
+        run: >
+          eas update --channel sideload --environment preview --platform ios
           --message "$MESSAGE" --non-interactive

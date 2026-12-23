@@ -434,8 +434,8 @@ export function bestDay(h: ExerciseHistory, now: Date): BestDay | null {
       }[by],
       caveat:
         age > WINDOW_DAYS
-          ? 'That was a while ago, so work up to it.'
-          : 'A best day isn’t every day. Stopping short is fine.',
+          ? 'You may not be at that level now, so work up to it.'
+          : 'It may have been an unusually good day.',
     },
   };
 }

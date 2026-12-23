@@ -1,5 +1,6 @@
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { router } from 'expo-router';
+import { useState } from 'react';
 
 import { InsightCard, InsightRow } from '@/components/insights/insight-card';
 import { WeekStrip } from '@/components/insights/week-strip';
@@ -19,24 +20,24 @@ import {
 import { activeWorkoutQuery, historyQuery } from '@/db/repositories/workouts';
 import { workoutLine } from '@/domain/format';
 import { homeInsights } from '@/domain/insights';
+import { isSameDay, weekDays } from '@/domain/week';
 import { useFocusLoad } from '@/hooks/use-focus-load';
 import { startOrResumeWorkout } from '@/lib/start-workout';
 
 async function loadToday() {
   const now = new Date();
-  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const [histories, workoutDates, hidden, lastDone, doneToday] = await Promise.all([
+  const [histories, workoutDates, hidden, lastDone, weekWorkouts] = await Promise.all([
     loadHistories(),
     getWorkoutDates(),
     getHiddenInsights(),
     getRoutineLastDone(),
-    historyQuery(midnight),
+    historyQuery(weekDays(now)[0]),
   ]);
   return {
     now,
     workoutDates,
     lastDone,
-    doneToday,
+    weekWorkouts,
     insights: homeInsights(histories, workoutDates, now, hidden),
   };
 }
@@ -46,6 +47,10 @@ export default function TodayScreen() {
   const { data: routines } = useLiveQuery(routinesWithExercisesQuery());
   const today = useFocusLoad(loadToday);
   const inProgress = active[0];
+
+  // The day tapped in the week strip. Null means today, so the selection moves
+  // on by itself at midnight; a day from a week that has ended is ignored.
+  const [pickedDay, setPickedDay] = useState<Date | null>(null);
 
   // Up next: the routine done longest ago (never done comes first). sort() is
   // stable, so ties keep the order of the Routines tab.
@@ -94,22 +99,14 @@ export default function TodayScreen() {
         </Card>
       ) : null}
 
-      {today && today.doneToday.length > 0 ? (
-        <GroupedList header="Done today">
-          {today.doneToday.map((w) => (
-            <ListRow
-              key={w.id}
-              title={w.routineName ?? w.name ?? 'Workout'}
-              subtitle={workoutLine(w)}
-              chevron
-              onPress={() => router.push(`/history/${w.id}`, { withAnchor: true })}
-            />
-          ))}
-        </GroupedList>
-      ) : null}
-
       {today && today.workoutDates.length > 0 ? (
-        <WeekStrip workoutDates={today.workoutDates} now={today.now} />
+        <WeekWorkouts
+          now={today.now}
+          workoutDates={today.workoutDates}
+          workouts={today.weekWorkouts}
+          picked={pickedDay}
+          onPick={setPickedDay}
+        />
       ) : null}
 
       {today?.insights.main ? (
@@ -148,5 +145,49 @@ export default function TodayScreen() {
         </Button>
       ) : null}
     </Screen>
+  );
+}
+
+type WeekWorkoutsProps = {
+  now: Date;
+  workoutDates: Date[];
+  workouts: Awaited<ReturnType<typeof loadToday>>['weekWorkouts'];
+  picked: Date | null;
+  onPick: (day: Date | null) => void;
+};
+
+/** The week strip, with the selected day's workouts under it. */
+function WeekWorkouts({ now, workoutDates, workouts, picked, onPick }: WeekWorkoutsProps) {
+  const day = weekDays(now).find((d) => picked && isSameDay(d, picked)) ?? now;
+  const isToday = isSameDay(day, now);
+  const onDay = workouts.filter((w) => isSameDay(w.startedAt, day));
+  const dayName = day.toLocaleDateString('en-US', { weekday: 'long' });
+
+  return (
+    <>
+      <WeekStrip
+        workoutDates={workoutDates}
+        now={now}
+        selected={day}
+        onSelect={(d) => onPick(isSameDay(d, now) ? null : d)}
+      />
+      {onDay.length > 0 ? (
+        <GroupedList header={isToday ? 'Done today' : dayName}>
+          {onDay.map((w) => (
+            <ListRow
+              key={w.id}
+              title={w.routineName ?? w.name ?? 'Workout'}
+              subtitle={workoutLine(w)}
+              chevron
+              onPress={() => router.push(`/history/${w.id}`, { withAnchor: true })}
+            />
+          ))}
+        </GroupedList>
+      ) : !isToday ? (
+        <GroupedList header={dayName}>
+          <ListRow title="No workout" />
+        </GroupedList>
+      ) : null}
+    </>
   );
 }
