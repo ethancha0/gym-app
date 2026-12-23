@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { AppText } from '@/components/ui/text';
 import { getWorkoutWithSets } from '@/db/repositories/workouts';
+import { FOCUS_LABELS } from '@/domain/exercise';
 import { formatDuration, formatWeight } from '@/domain/format';
 import { useFocusLoad } from '@/hooks/use-focus-load';
 import { deleteFinishedWorkout } from '@/lib/edit-history';
@@ -23,11 +24,22 @@ export default function WorkoutDetail() {
   if (!workout) return <Screen />;
 
   // Group the flat, ordered set list into one block per exercise.
-  const groups: { order: number; name: string; sets: typeof workout.sets }[] = [];
+  type Sets = typeof workout.sets;
+  // Focus is null on workouts logged before it existed.
+  const groups: { order: number; name: string; focus: Sets[number]['focus']; sets: Sets }[] = [];
   for (const s of workout.sets) {
     const last = groups[groups.length - 1];
-    if (last?.order === s.exerciseOrder) last.sets.push(s);
-    else groups.push({ order: s.exerciseOrder, name: s.exercise.name, sets: [s] });
+    if (last?.order === s.exerciseOrder) {
+      last.sets.push(s);
+      last.focus ??= s.focus;
+    } else {
+      groups.push({
+        order: s.exerciseOrder,
+        name: s.exercise.name,
+        focus: s.focus,
+        sets: [s],
+      });
+    }
   }
 
   const date = workout.startedAt.toLocaleDateString('en-US', {
@@ -89,9 +101,14 @@ export default function WorkoutDetail() {
       </View>
       {groups.map((g) => (
         <Card key={g.order} className="gap-1">
-          <AppText variant="headline" className="pb-1">
-            {g.name}
-          </AppText>
+          <View className="pb-1">
+            <AppText variant="headline">{g.name}</AppText>
+            {g.focus ? (
+              <AppText variant="footnote" tone="secondary">
+                {FOCUS_LABELS[g.focus]}
+              </AppText>
+            ) : null}
+          </View>
           {g.sets.map((s, i) => (
             <View key={s.id} className="min-h-[32px] flex-row items-center">
               <AppText tone="secondary" numeric className="w-10">

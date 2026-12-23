@@ -1,19 +1,21 @@
 import { create } from 'zustand';
 
-import type { Effort, Equipment, WeightUnit } from '@/domain/exercise';
+import type { Effort, Equipment, Focus, WeightUnit } from '@/domain/exercise';
 import { formatWeight, parseReps, parseWeight, toLb } from '@/domain/format';
 import {
+  defaultFocus,
+  focusGuide,
   isWeightOptional,
-  nextTarget,
+  isWeightOptionalFor,
   setEntry,
+  type FocusGuide,
+  type Plan,
   type SetEntry,
-  type Target,
 } from '@/domain/progression';
 import {
-  bestDay,
+  inferFocus,
   personalRecords,
   recordTags,
-  type BestDay,
   type ExerciseHistory,
   type Records,
 } from '@/domain/training';
@@ -24,9 +26,9 @@ import {
   deleteSet,
   discardWorkout,
   finishWorkout,
-  getPreviousSets,
   getWorkoutWithSets,
   setExerciseEffort,
+  setExerciseFocus,
   updateSet,
 } from '@/db/repositories/workouts';
 import { getExercise } from '@/db/repositories/exercises';
@@ -60,26 +62,26 @@ export type SetDraft = {
   completedAt: Date | null;
 };
 
-export type PreviousSet = { weight: number | null; reps: number | null; weightUnit: WeightUnit };
-
 /** Which past sets the gray placeholders show. */
 export type PlaceholderMode = 'latest' | 'best';
 
-export type WorkoutExercise = {
+// FocusGuide = the previous sets, best day and next target for the picked focus.
+export type WorkoutExercise = FocusGuide & {
   exerciseOrder: number;
   exerciseId: number;
   name: string;
   equipment: Equipment;
   setIds: number[];
-  previous: PreviousSet[];
+  /** Strength or hypertrophy. Each has its own previous sets, best day and target. */
+  focus: Focus;
   /** Bodyweight exercises need only reps. */
   weightOptional: boolean;
-  /** What to aim for next, or null for a new exercise. */
-  target: Target | null;
-  /** The all-time best session, for hard days. */
-  best: BestDay | null;
   placeholders: PlaceholderMode;
+  /** Every past session, both focuses. */
   history: ExerciseHistory | null;
+  /** The routine's rep range and weight jump, if it came from one. */
+  plan: Plan | null;
+  /** All-time records, both focuses: a record is only one if it beats everything. */
   records: Records | null;
   /** How hard the last set was; null = not rated. */
   effort: Effort | null;
@@ -107,6 +109,8 @@ type Actions = {
   /** Rates how hard an exercise's last set was. null clears it. */
   setEffort: (exerciseOrder: number, effort: Effort | null) => void;
   setPlaceholders: (exerciseOrder: number, mode: PlaceholderMode) => void;
+  /** Switches between strength and hypertrophy, and to that focus's past sessions. */
+  setFocus: (exerciseOrder: number, focus: Focus) => Promise<void>;
   addSet: (exerciseOrder: number) => Promise<void>;
   removeSet: (setId: number) => Promise<void>;
   addExercise: (exerciseId: number) => Promise<void>;
@@ -131,6 +135,8 @@ const initialState: State = {
 
 const groupOf = (s: State, exerciseOrder: number) =>
   s.exercises.find((e) => e.exerciseOrder === exerciseOrder);
+
+const NO_GUIDE: FocusGuide = { previous: [], best: null, target: null };
 
 const emptySet = (id: number, exerciseOrder: number): SetDraft => ({
   id,
@@ -161,6 +167,7 @@ function editableSets(s: Pick<State, 'exercises' | 'sets'>) {
         weightUnit,
         entry,
         effort: id === rated ? e.effort : null,
+        focus: e.focus,
       };
     });
   });
@@ -207,6 +214,7 @@ export const useActiveWorkout = create<State & Actions>()((set, get) => ({
     const sameWorkout = get().workoutId === workoutId;
     const exercises: WorkoutExercise[] = [];
     const drafts: Record<number, SetDraft> = {};
+    const savedFocus = new Map<number, Focus>();
     for (const s of workout.sets) {
       let group = exercises.find((e) => e.exerciseOrder === s.exerciseOrder);
       if (!group) {
@@ -216,13 +224,13 @@ export const useActiveWorkout = create<State & Actions>()((set, get) => ({
           name: s.exercise.name,
           equipment: s.exercise.equipment,
           setIds: [],
-          previous: [],
+          ...NO_GUIDE,
+          focus: 'hypertrophy',
           weightOptional: false,
-          target: null,
-          best: null,
           // Adding an exercise reloads the workout; keep what was picked.
           placeholders: (sameWorkout && groupOf(get(), s.exerciseOrder)?.placeholders) || 'latest',
           history: null,
+          plan: null,
           records: null,
           effort: null,
         };
@@ -230,6 +238,7 @@ export const useActiveWorkout = create<State & Actions>()((set, get) => ({
       }
       group.setIds.push(s.id);
       group.effort ??= s.effort;
+      if (s.focus && !savedFocus.has(s.exerciseOrder)) savedFocus.set(s.exerciseOrder, s.focus);
       drafts[s.id] = {
         id: s.id,
         exerciseOrder: s.exerciseOrder,
@@ -245,12 +254,13 @@ export const useActiveWorkout = create<State & Actions>()((set, get) => ({
       };
     }
 
-    // Look up last session's sets for each exercise (the Previous column).
-    await Promise.all(
-      exercises.map(async (e) => {
-        e.previous = await getPreviousSets(e.exerciseId, workoutId);
-      }),
-    );
+    // Every past session of these exercises: previous sets, targets and records
+    // are all worked out from them.
+    const [histories, plans] = await Promise.all([
+      loadHistories([...new Set(exercises.map((e) => e.exerciseId))]),
+      workout.routineId == null || editing ? null : getPlans(workout.routineId),
+    ]);
+    const historyOf = (e: WorkoutExercise) => histories.find((h) => h.id === e.exerciseId) ?? null;
 
     if (editing) {
       // No targets, previous sets or records: those are about what to do next.
@@ -259,8 +269,19 @@ export const useActiveWorkout = create<State & Actions>()((set, get) => ({
           .map((id) => drafts[id])
           .filter((d) => d.reps !== '')
           .map((d) => ({ weight: parseWeight(d.weight) }));
-        e.weightOptional = isWeightOptional(e.equipment, own.length > 0 ? own : e.previous);
-        e.previous = [];
+        e.weightOptional =
+          own.length > 0
+            ? isWeightOptional(e.equipment, own)
+            : isWeightOptionalFor(e.equipment, historyOf(e));
+        // Older workouts have no focus saved. Show the guess; it's only written
+        // if you change it.
+        e.focus =
+          savedFocus.get(e.exerciseOrder) ??
+          inferFocus(
+            workout.sets
+              .filter((s) => s.exerciseOrder === e.exerciseOrder)
+              .map((s) => ({ ...s, unit: s.weightUnit })),
+          );
         for (const id of e.setIds) {
           drafts[id].entry = setEntry(drafts[id].weight, drafts[id].reps, e.weightOptional);
         }
@@ -277,19 +298,18 @@ export const useActiveWorkout = create<State & Actions>()((set, get) => ({
       return;
     }
 
-    // Work out targets and records from every past session of these exercises.
-    const [histories, plans] = await Promise.all([
-      loadHistories([...new Set(exercises.map((e) => e.exerciseId))]),
-      workout.routineId == null ? null : getPlans(workout.routineId),
-    ]);
     const now = new Date();
     for (const e of exercises) {
-      e.weightOptional = isWeightOptional(e.equipment, e.previous);
-      e.history = histories.find((h) => h.id === e.exerciseId) ?? null;
+      e.history = historyOf(e);
+      e.plan = plans?.get(e.exerciseId) ?? null;
+      e.weightOptional = isWeightOptionalFor(e.equipment, e.history);
+      const saved = savedFocus.get(e.exerciseOrder);
+      e.focus = saved ?? defaultFocus(e.history, e.plan);
+      // Save the starting focus too, so what the card shows is what gets logged.
+      if (!saved) await setExerciseFocus(workoutId, e.exerciseOrder, e.focus);
       if (!e.history) continue;
       e.records = personalRecords(e.history);
-      e.best = bestDay(e.history, now);
-      e.target = nextTarget(e.history, plans?.get(e.exerciseId) ?? null, now);
+      Object.assign(e, focusGuide(e.history, e.plan, e.focus, now));
     }
 
     // "Done" comes from the numbers, so make completed_at agree with them.
@@ -351,11 +371,29 @@ export const useActiveWorkout = create<State & Actions>()((set, get) => ({
       ),
     })),
 
+  setFocus: async (exerciseOrder, focus) => {
+    const { workoutId, editing } = get();
+    const group = groupOf(get(), exerciseOrder);
+    if (workoutId == null || !group || group.focus === focus) return;
+    // While editing there's no history loaded, and no suggestions to update.
+    const guide = group.history
+      ? focusGuide(group.history, group.plan, focus, new Date())
+      : NO_GUIDE;
+    set((s) => ({
+      exercises: s.exercises.map((e) =>
+        e.exerciseOrder === exerciseOrder ? { ...e, ...guide, focus } : e,
+      ),
+    }));
+    if (!editing) await setExerciseFocus(workoutId, exerciseOrder, focus);
+  },
+
   addSet: async (exerciseOrder) => {
     const { workoutId, exercises, editing } = get();
     const group = exercises.find((e) => e.exerciseOrder === exerciseOrder);
     if (workoutId == null || !group) return;
-    const id = editing ? newSetId(get()) : await addSet(workoutId, group.exerciseId, exerciseOrder);
+    const id = editing
+      ? newSetId(get())
+      : await addSet(workoutId, group.exerciseId, exerciseOrder, group.focus);
     set((s) => ({
       exercises: s.exercises.map((e) =>
         e.exerciseOrder === exerciseOrder ? { ...e, setIds: [...e.setIds, id] } : e,
@@ -389,6 +427,7 @@ export const useActiveWorkout = create<State & Actions>()((set, get) => ({
     if (editing) {
       const exercise = await getExercise(exerciseId);
       if (!exercise) return;
+      const [history] = await loadHistories([exerciseId]);
       const { exercises, original } = get();
       const orders = [...exercises, ...original].map((e) => e.exerciseOrder);
       const exerciseOrder = Math.max(-1, ...orders) + 1;
@@ -402,12 +441,12 @@ export const useActiveWorkout = create<State & Actions>()((set, get) => ({
             name: exercise.name,
             equipment: exercise.equipment,
             setIds: [id],
-            previous: [],
+            ...NO_GUIDE,
+            focus: defaultFocus(history ?? null, null),
             weightOptional: isWeightOptional(exercise.equipment, []),
-            target: null,
-            best: null,
             placeholders: 'latest',
             history: null,
+            plan: null,
             records: null,
             effort: null,
           },

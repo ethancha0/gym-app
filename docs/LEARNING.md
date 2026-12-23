@@ -172,3 +172,22 @@ One section per milestone: decisions, React Native concepts, and open questions.
 ### Open questions
 
 - _(add any from testing)_
+
+---
+
+## Strength / hypertrophy switch
+
+### Decisions
+
+- **One exercise, two logs.** Each exercise card has a Hypertrophy / Strength switch. The Previous column, the gray numbers, Best and the next target come only from past sessions with the same focus. Alternative: two rows in `exercises` ("Bench (strength)"), which would split records and charts and need every exercise duplicated.
+- **`sets.focus`, the same on every set of a card.** There's no table for "an exercise within a workout", so facts about one live on its sets, like `effort`. Doing the same exercise twice in a workout, once per focus, works because each card has its own `exercise_order`.
+- **Old and imported sets stay `null`, and the focus is worked out when read:** 5 reps or fewer at the top weight is strength (`inferFocus`). Storing guesses in the migration would make them look like something Ethan picked. Editing an old workout shows the guess and writes it only if switched.
+- **A new workout starts on the focus used last time**, or strength if the routine's rep range tops out at 5 or less. It's saved right away, so what the card shows is what gets logged.
+- **Strength aims for 3–5 reps by default, hypertrophy for 8–12.** A routine's own range is used when it suits the focus; its weight jump always is.
+- **Records ignore the switch.** "Best at 155" has to beat every set ever done at 155. Time off does too: a month without a strength day isn't a month off the exercise.
+- **Not in the CSV or Google Sheet.** The deployed Apps Script expects exactly its 13 columns, so a new one would break syncing until it's redeployed. Re-importing a CSV falls back to the guess from reps.
+
+### React Native concepts
+
+- **Derived state on a switch:** the store keeps the exercise's full history, so switching recalculates the suggestions in memory with no database read. — `setFocus` in `src/stores/active-workout.ts`
+- **Adding a nullable column** is the simplest migration: `ALTER TABLE … ADD` leaves existing rows alone, and old rows read as `null`. — `src/db/migrations/0007_set_focus.sql`

@@ -1,7 +1,12 @@
 import { setEntry } from './progression';
 import { workoutChanges, type EditableSet } from './workout-edit';
 
-const set = (id: number, weight: string, reps: string, more: Partial<EditableSet> = {}) => ({
+const set = (
+  id: number,
+  weight: string,
+  reps: string,
+  more: Partial<EditableSet> = {},
+): EditableSet => ({
   id,
   exerciseOrder: 0,
   exerciseId: 7,
@@ -9,6 +14,7 @@ const set = (id: number, weight: string, reps: string, more: Partial<EditableSet
   reps,
   weightUnit: 'lb' as const,
   effort: null,
+  focus: 'hypertrophy' as const,
   ...more,
 });
 const run = (before: EditableSet[], after: EditableSet[]) =>
@@ -42,6 +48,18 @@ describe('workoutChanges', () => {
     expect(r.inserts[0]).toMatchObject({ weight: 160, reps: 4, exerciseId: 7 });
     expect(r.deletes).toEqual([2]);
     expect(r.incomplete).toBe(0);
+  });
+  it('saves a switched focus on every set, including new ones', () => {
+    const after = [...before, set(-1, '185', '3')].map((s) => ({
+      ...s,
+      focus: 'strength' as const,
+    }));
+    const r = run(before, after);
+    expect(r.updates).toEqual([
+      { id: 1, patch: { focus: 'strength' } },
+      { id: 2, patch: { focus: 'strength' } },
+    ]);
+    expect(r.inserts[0].focus).toBe('strength');
   });
   it('blocks half-filled sets and existing sets that were emptied', () => {
     expect(run(before, [set(1, '155', ''), before[1]]).incomplete).toBe(1);

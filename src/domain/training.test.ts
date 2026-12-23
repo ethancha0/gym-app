@@ -4,6 +4,10 @@ import {
   currentMax,
   daysBetween,
   estimateOneRepMax,
+  historyFor,
+  inferFocus,
+  lastFocus,
+  lastSets,
   personalRecords,
   recordTags,
   setsLabel,
@@ -44,6 +48,7 @@ describe('daysBetween', () => {
 describe('buildHistories', () => {
   const row = (patch: Partial<HistoryRow>): HistoryRow => ({
     workoutId: 1,
+    exerciseOrder: 0,
     startedAt: NOW,
     exerciseId: 1,
     exerciseName: 'Pull Up',
@@ -54,6 +59,7 @@ describe('buildHistories', () => {
     reps: 8,
     isWarmup: false,
     effort: null,
+    focus: null,
     ...patch,
   });
 
@@ -69,6 +75,53 @@ describe('buildHistories', () => {
   });
   it('treats 0 lb as no weight', () => {
     expect(buildHistories([row({ weight: 0 })])[0].sessions[0].sets[0].weight).toBeNull();
+  });
+  it('keeps the saved focus, even when the reps look like the other one', () => {
+    const [h] = buildHistories([
+      row({ weight: 135, reps: 10, focus: 'strength' }),
+      // A set added to that card without a focus follows it.
+      row({ weight: 135, reps: 9 }),
+    ]);
+    expect(h.sessions[0].sets.map((s) => s.focus)).toEqual(['strength', 'strength']);
+  });
+  it('splits a workout with the same exercise twice, saved or guessed', () => {
+    for (const focus of ['strength', null] as const) {
+      const [h] = buildHistories([
+        row({ weight: 185, reps: 3, focus }),
+        row({ weight: 135, reps: 10, exerciseOrder: 2 }),
+      ]);
+      expect(lastSets(historyFor(h, 'strength')).map((s) => s.weight)).toEqual([185]);
+      expect(lastSets(historyFor(h, 'hypertrophy')).map((s) => s.weight)).toEqual([135]);
+    }
+  });
+});
+
+describe('focus', () => {
+  const guess = (sets: string, equipment?: 'bodyweight') =>
+    inferFocus(history('Bench Press', [['2026-12-15', sets]], equipment).sessions[0].sets);
+  it('guesses from the best reps at the top weight', () => {
+    expect(guess('w135x10 185x3 185x5')).toBe('strength');
+    expect(guess('135x10 185x3')).toBe('strength');
+    expect(guess('185x5 185x6')).toBe('hypertrophy');
+    expect(guess('x12 x8', 'bodyweight')).toBe('hypertrophy');
+  });
+  it('falls back to hypertrophy when no reps were done', () => {
+    expect(guess('225x0')).toBe('hypertrophy');
+    expect(inferFocus([])).toBe('hypertrophy');
+  });
+  it('gives each focus its own last session', () => {
+    const h = history('Bench Press', [
+      ['2026-12-09', 'w95x5 185x3 185x3'],
+      ['2026-12-15', '155x8 155x7'],
+    ]);
+    expect(lastFocus(h)).toBe('hypertrophy');
+    expect(setsLabel(lastSets(historyFor(h, 'strength')))).toBe('185 × 3, 3');
+    expect(setsLabel(lastSets(historyFor(h, 'hypertrophy')))).toBe('155 × 8, 7');
+  });
+  it('has nothing for an exercise never done that way', () => {
+    const h = history('Bench Press', [['2026-12-15', '155x8']]);
+    expect(lastSets(historyFor(h, 'strength'))).toEqual([]);
+    expect(lastFocus(history('New Lift', []))).toBeNull();
   });
 });
 

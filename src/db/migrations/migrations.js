@@ -8,6 +8,7 @@ import m0003 from './0003_add_set_notes.sql';
 import m0004 from './0004_csv_import_fields.sql';
 import m0005 from './0005_sheets_sync.sql';
 import m0006 from './0006_set_effort.sql';
+import m0007 from './0007_set_focus.sql';
 
   export default {
     journal,
@@ -18,7 +19,8 @@ m0002,
 m0003,
 m0004,
 m0005,
-m0006
+m0006,
+m0007
     }
   }
   

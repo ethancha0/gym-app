@@ -18,7 +18,7 @@ import {
 } from '@/db/repositories/training';
 import { formatVolume, formatWeight } from '@/domain/format';
 import { trend } from '@/domain/insights';
-import { nextTarget } from '@/domain/progression';
+import { defaultFocus, focusGuide } from '@/domain/progression';
 import {
   bestSet,
   currentMax,
@@ -60,13 +60,16 @@ async function loadExercise(id: number) {
     getHiddenInsights(),
   ]);
   if (!history) return { now, history: null };
+  // The target for the kind of day you did last, the same as the workout shows.
+  const focus = defaultFocus(history, null);
   return {
     now,
     history,
     muted: hidden.mutedExercises.includes(id),
     max: currentMax(history, now),
     trend: trend(history, now),
-    target: nextTarget(history, plans.get(id) ?? null, now),
+    focus,
+    target: focusGuide(history, plans.get(id) ?? null, focus, now).target,
     records: personalRecords(history),
   };
 }
@@ -167,7 +170,7 @@ export default function ExerciseDetail() {
         />
         {target ? (
           <ClaimRow
-            title={`Next time: ${target.short}`}
+            title={`Next ${data.focus} day: ${target.short}`}
             detail={target.line}
             explanation={target.explanation}
             about="next target"

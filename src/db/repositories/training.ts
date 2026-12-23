@@ -25,6 +25,8 @@ export async function loadHistories(exerciseIds?: number[]): Promise<ExerciseHis
       reps: sets.reps,
       isWarmup: sets.isWarmup,
       effort: sets.effort,
+      focus: sets.focus,
+      exerciseOrder: sets.exerciseOrder,
     })
     .from(workouts)
     .innerJoin(sets, eq(sets.workoutId, workouts.id))

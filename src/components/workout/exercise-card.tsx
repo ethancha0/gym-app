@@ -8,6 +8,7 @@ import { IconButton } from '@/components/ui/icon-button';
 import { InfoButton } from '@/components/ui/info-button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { AppText } from '@/components/ui/text';
+import { FOCUS_LABELS, FOCUSES } from '@/domain/exercise';
 import { setsLabel, shortDate, topSets } from '@/domain/training';
 import { useActiveWorkout } from '@/stores/active-workout';
 
@@ -15,12 +16,14 @@ import { EffortPicker } from './effort-picker';
 import { SetRow } from './set-row';
 
 const MODES = ['Latest', 'Best'] as const;
+const FOCUS_OPTIONS = FOCUSES.map((f) => FOCUS_LABELS[f]);
 
 export function ExerciseCard({ exerciseOrder }: { exerciseOrder: number }) {
   const exercise = useActiveWorkout((s) =>
     s.exercises.find((e) => e.exerciseOrder === exerciseOrder),
   );
   const setPlaceholders = useActiveWorkout((s) => s.setPlaceholders);
+  const setFocus = useActiveWorkout((s) => s.setFocus);
   const editing = useActiveWorkout((s) => s.editing);
   const removeExercise = useActiveWorkout((s) => s.removeExercise);
   const addSet = useActiveWorkout((s) => s.addSet);
@@ -30,14 +33,14 @@ export function ExerciseCard({ exerciseOrder }: { exerciseOrder: number }) {
   });
   if (!exercise) return null;
 
-  const { best, target } = exercise;
+  const { best, target, focus } = exercise;
   const useBest = exercise.placeholders === 'best' && best != null;
-  const suggested = useBest
-    ? best.sets
-    : exercise.previous.map((p) => ({ weight: p.weight, unit: p.weightUnit, reps: p.reps }));
+  const suggested = useBest ? best.sets : exercise.previous;
+  // Trained before, but never with this focus: say why there are no gray numbers.
+  const firstOfFocus = exercise.history != null && exercise.previous.length === 0;
   const hint = useBest
     ? {
-        line: `Your best: ${setsLabel(topSets(best.session))} on ${shortDate(best.session.date, new Date())}.`,
+        line: `Your best ${focus} day: ${setsLabel(topSets(best.session))} on ${shortDate(best.session.date, new Date())}.`,
         explanation: best.explanation,
       }
     : target;
@@ -88,6 +91,24 @@ export function ExerciseCard({ exerciseOrder }: { exerciseOrder: number }) {
           </View>
         ) : null}
       </View>
+
+      <View className="px-1 pb-2">
+        <SegmentedControl
+          options={FOCUS_OPTIONS}
+          value={FOCUS_LABELS[focus]}
+          onChange={(label) => {
+            const picked = FOCUSES.find((f) => FOCUS_LABELS[f] === label);
+            if (picked) setFocus(exerciseOrder, picked);
+          }}
+          accessibilityLabel={`Training focus for ${exercise.name}`}
+        />
+      </View>
+
+      {firstOfFocus ? (
+        <AppText variant="subheadline" tone="secondary" className="px-1 pb-1">
+          No {focus} sessions yet. This one will be your starting point.
+        </AppText>
+      ) : null}
 
       {hint ? (
         <View className="flex-row items-center pl-1">

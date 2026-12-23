@@ -1,7 +1,7 @@
 // Works out what changed when a past workout is edited. Pure; tested in
 // workout-edit.test.ts. Sets you don't touch are never rewritten or checked,
 // so imported sets without a weight or reps (e.g. timed planks) stay as they are.
-import type { Effort, WeightUnit } from './exercise';
+import type { Effort, Focus, WeightUnit } from './exercise';
 import { parseReps, parseWeight } from './format';
 import type { SetEntry } from './progression';
 
@@ -14,6 +14,7 @@ export type EditableSet = {
   reps: string;
   weightUnit: WeightUnit;
   effort: Effort | null;
+  focus: Focus;
 };
 
 export type SetPatch = {
@@ -21,6 +22,7 @@ export type SetPatch = {
   reps?: number | null;
   exerciseId?: number;
   effort?: Effort | null;
+  focus?: Focus;
 };
 
 export type NewSet = {
@@ -30,6 +32,7 @@ export type NewSet = {
   reps: number | null;
   weightUnit: WeightUnit;
   effort: Effort | null;
+  focus: Focus;
 };
 
 export type WorkoutChanges = {
@@ -62,6 +65,7 @@ export function workoutChanges(
           reps: parseReps(s.reps),
           weightUnit: s.weightUnit,
           effort: s.effort,
+          focus: s.focus,
         });
       } else if (s.entry !== 'empty') incomplete++;
       continue;
@@ -72,6 +76,7 @@ export function workoutChanges(
     if (('weight' in patch || 'reps' in patch) && s.entry !== 'done') incomplete++;
     if (s.exerciseId !== old.exerciseId) patch.exerciseId = s.exerciseId;
     if (s.effort !== old.effort) patch.effort = s.effort;
+    if (s.focus !== old.focus) patch.focus = s.focus;
     if (Object.keys(patch).length > 0) updates.push({ id: s.id, patch });
   }
 
