@@ -1,5 +1,8 @@
 import {
+  defaultFocus,
+  focusGuide,
   isWeightOptional,
+  isWeightOptionalFor,
   nextTarget,
   placeholderForRow,
   setEntry,
@@ -117,6 +120,77 @@ describe('nextTarget', () => {
     ).toEqual(['155x7', '155x7']);
     expect(nextTarget(history('Hang Cleans', [['2026-12-15', '165x2']]), plan, NOW)).toBeNull();
     expect(nextTarget(history('Bench Press', []), plan, NOW)).toBeNull();
+  });
+});
+
+describe('focusGuide', () => {
+  // Alternating heavy and lighter days, the newest one lighter.
+  const bench = history('Bench Press', [
+    ['2026-11-10', '185x4 185x3'],
+    ['2026-12-01', '155x9 155x8'],
+    ['2026-12-20', '155x10 155x9'],
+  ]);
+  const guide = (focus: 'strength' | 'hypertrophy', p: Plan | null = null) =>
+    focusGuide(bench, p, focus, NOW);
+
+  it('suggests only from sessions with that focus', () => {
+    expect(guide('strength').previous.map((s) => `${s.weight}x${s.reps}`)).toEqual([
+      '185x4',
+      '185x3',
+    ]);
+    expect(guide('hypertrophy').previous[0]).toMatchObject({ weight: 155, reps: 10 });
+    expect(guide('strength').best!.explanation.looked.at(-1)!.value).toBe('1 strength session');
+    expect(texts(guide('hypertrophy').target)).toEqual(['155x11', '155x10']);
+  });
+  it('does not treat 6 weeks without a strength day as time off', () => {
+    expect(guide('strength').target!.line).toBe('Try 185 × 5, up 1 rep from Nov 10.');
+  });
+  it('still starts lighter when the exercise itself was dropped', () => {
+    const old = history('Squat', [['2026-09-09', '200x5']]);
+    expect(focusGuide(old, null, 'strength', NOW).target!.line).toContain('Start back at 180');
+  });
+  it('uses low reps for strength, and the routine’s range only where it fits', () => {
+    const heavy = history('Bench Press', [['2026-12-15', '185x5 185x5']]);
+    const volume: Plan = { ...plan, repMin: 8, repMax: 12, increment: 10 };
+    // 8–12 isn't a strength range: use 3–5, but keep the routine's 10 lb jump.
+    expect(texts(focusGuide(heavy, volume, 'strength', NOW).target)).toEqual(['195x3', '195x3']);
+    // 4–6 suits both, so it's kept.
+    const both: Plan = { ...plan, repMin: 4, repMax: 6 };
+    expect(texts(focusGuide(heavy, both, 'strength', NOW).target)).toEqual(['185x6', '185x6']);
+  });
+  it('is empty for a focus never trained', () => {
+    const h = history('Bench Press', [['2026-12-15', '155x8']]);
+    expect(focusGuide(h, plan, 'strength', NOW)).toEqual({
+      previous: [],
+      best: null,
+      target: null,
+    });
+  });
+});
+
+describe('defaultFocus', () => {
+  const heavy = history('Bench Press', [['2026-12-15', '185x3']]);
+  it('repeats last time, or follows a low-rep routine', () => {
+    expect(defaultFocus(heavy, null)).toBe('strength');
+    expect(defaultFocus(heavy, { ...plan, repMin: 8, repMax: 12 })).toBe('strength');
+    expect(defaultFocus(null, { ...plan, repMin: 3, repMax: 5 })).toBe('strength');
+    expect(defaultFocus(null, plan)).toBe('hypertrophy');
+    expect(defaultFocus(null, null)).toBe('hypertrophy');
+  });
+});
+
+describe('isWeightOptionalFor', () => {
+  it('stays optional when only the other focus uses weight', () => {
+    const dips = history(
+      'Dips',
+      [
+        ['2026-12-10', 'x12'],
+        ['2026-12-15', '45x5'],
+      ],
+      'machine',
+    );
+    expect(isWeightOptionalFor('machine', dips)).toBe(true);
+    expect(isWeightOptionalFor('machine', null)).toBe(false);
   });
 });
 

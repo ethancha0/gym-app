@@ -1,6 +1,6 @@
 // Test helper: builds an ExerciseHistory from short text.
 import type { Effort, Equipment } from '../exercise';
-import type { ExerciseHistory } from '../training';
+import { inferFocus, type ExerciseHistory } from '../training';
 
 /** The "today" tests run on: Wed, Dec 23, 2026, noon. */
 export const NOW = new Date(2026, 11, 23, 12);
@@ -33,7 +33,12 @@ export function history(
         };
       });
       sets[sets.length - 1].effort = efforts[date] ?? null;
-      return { workoutId: i + 1, date: new Date(y, m - 1, d, 12), sets };
+      const focus = inferFocus(sets);
+      return {
+        workoutId: i + 1,
+        date: new Date(y, m - 1, d, 12),
+        sets: sets.map((s) => ({ ...s, focus })),
+      };
     }),
   };
 }

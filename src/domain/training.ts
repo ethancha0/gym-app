@@ -1,7 +1,7 @@
 // Strength math from logged sets: estimated 1RM, its range and confidence, and
 // personal records. Pure functions (no React, no database); tested in
 // training.test.ts. Everything here is compared in lb, whatever unit was typed.
-import type { Effort, Equipment, WeightUnit } from './exercise';
+import type { Effort, Equipment, Focus, WeightUnit } from './exercise';
 import { formatWeight, toLb } from './format';
 
 export type LoggedSet = {
@@ -11,6 +11,8 @@ export type LoggedSet = {
   reps: number | null;
   isWarmup: boolean;
   effort: Effort | null;
+  /** As picked on the day, or worked out from the reps (see inferFocus). */
+  focus: Focus;
 };
 
 /** One exercise inside one finished workout. */
@@ -24,6 +26,8 @@ export type ExerciseHistory = {
   category: string | null;
   /** Oldest first. */
   sessions: Session[];
+  /** Set when this is only the strength or only the hypertrophy half of the log. */
+  focus?: Focus;
 };
 
 /**
@@ -65,8 +69,11 @@ export function shortDate(date: Date, now: Date): string {
 
 // ─── Grouping ───────────────────────────────────────────────────────────────
 
-export type HistoryRow = LoggedSet & {
+export type HistoryRow = Omit<LoggedSet, 'focus'> & {
+  /** null = logged before focus existed, or imported. */
+  focus: Focus | null;
   workoutId: number;
+  exerciseOrder: number;
   startedAt: Date;
   exerciseId: number;
   exerciseName: string;
@@ -77,6 +84,9 @@ export type HistoryRow = LoggedSet & {
 /** Turns flat rows (ordered by date, then set order) into one history per exercise. */
 export function buildHistories(rows: HistoryRow[]): ExerciseHistory[] {
   const byId = new Map<number, ExerciseHistory>();
+  // An exercise can come up twice in a workout (heavy first, lighter later), so
+  // focus belongs to each block of sets, not to the whole session.
+  const blocks = new Map<string, { focus: Focus | null; sets: LoggedSet[] }>();
   for (const r of rows) {
     let h = byId.get(r.exerciseId);
     if (!h) {
@@ -94,16 +104,62 @@ export function buildHistories(rows: HistoryRow[]): ExerciseHistory[] {
       session = { workoutId: r.workoutId, date: r.startedAt, sets: [] };
       h.sessions.push(session);
     }
-    session.sets.push({
+    const set: LoggedSet = {
       // The old app exported pull-ups as 0 lb. Both mean "no weight".
       weight: r.weight || null,
       unit: r.unit,
       reps: r.reps,
       isWarmup: r.isWarmup,
       effort: r.effort,
-    });
+      focus: r.focus ?? 'hypertrophy',
+    };
+    session.sets.push(set);
+    const key = `${r.workoutId}:${r.exerciseOrder}:${r.exerciseId}`;
+    const block = blocks.get(key) ?? { focus: null, sets: [] };
+    blocks.set(key, block);
+    block.focus ??= r.focus;
+    block.sets.push(set);
+  }
+  for (const { focus, sets } of blocks.values()) {
+    const resolved = focus ?? inferFocus(sets);
+    for (const s of sets) s.focus = resolved;
   }
   return [...byId.values()];
+}
+
+// ─── Strength and hypertrophy ───────────────────────────────────────────────
+
+/** Up to this many reps at the top weight looks like strength work. */
+export const STRENGTH_MAX_REPS = 5;
+
+/** A best guess for sets with no focus saved: 5 reps or fewer at the top weight is strength. */
+export function inferFocus(sets: Omit<LoggedSet, 'focus' | 'effort'>[]): Focus {
+  const done = sets.filter((s) => !s.isWarmup && s.reps != null && s.reps > 0);
+  if (done.length === 0) return 'hypertrophy';
+  const top = Math.max(...done.map(lbOf));
+  const reps = done.filter((s) => Math.abs(lbOf(s) - top) < 0.05).map((s) => s.reps!);
+  return Math.max(...reps) <= STRENGTH_MAX_REPS ? 'strength' : 'hypertrophy';
+}
+
+/** Only the sets done with one focus, as if that were its own exercise. */
+export function historyFor(h: ExerciseHistory, focus: Focus): ExerciseHistory {
+  return {
+    ...h,
+    focus,
+    sessions: h.sessions
+      .map((s) => ({ ...s, sets: s.sets.filter((x) => x.focus === focus) }))
+      .filter((s) => s.sets.length > 0),
+  };
+}
+
+/** The focus this exercise was last done with, or null if it's new. */
+export const lastFocus = (h: ExerciseHistory): Focus | null =>
+  h.sessions.at(-1)?.sets.at(-1)?.focus ?? null;
+
+/** The latest session's sets, without warm-ups: the Previous column. */
+export function lastSets(h: ExerciseHistory): LoggedSet[] {
+  const last = h.sessions.findLast((session) => session.sets.some((s) => !s.isWarmup));
+  return last?.sets.filter((s) => !s.isWarmup) ?? [];
 }
 
 // ─── Kinds of exercise ──────────────────────────────────────────────────────
@@ -130,7 +186,8 @@ export function estimateOneRepMax(weight: number | null, reps: number | null): n
   return (weight * 36) / (37 - reps);
 }
 
-export const lbOf = (s: LoggedSet) => (s.weight == null ? 0 : toLb(s.weight, s.unit));
+export const lbOf = (s: Pick<LoggedSet, 'weight' | 'unit'>) =>
+  s.weight == null ? 0 : toLb(s.weight, s.unit);
 
 /** Sets that count: not warm-ups, and at least one rep done. */
 export const workingSets = (session: Session) =>
@@ -424,7 +481,7 @@ export function bestDay(h: ExerciseHistory, now: Date): BestDay | null {
         ...(by === 'max' ? [{ label: 'Est. 1RM', value: `${Math.round(rank(set))} lb` }] : []),
         {
           label: 'Compared',
-          value: `${sessions.length} ${sessions.length === 1 ? 'session' : 'sessions'}`,
+          value: `${sessions.length} ${h.focus ? `${h.focus} ` : ''}${sessions.length === 1 ? 'session' : 'sessions'}`,
         },
       ],
       how: {

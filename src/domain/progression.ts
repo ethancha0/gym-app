@@ -1,17 +1,29 @@
 // What counts as a finished set, and what to aim for next time.
 // Pure functions; tested in progression.test.ts.
-import type { Equipment, ProgressionRule, WeightUnit } from './exercise';
+import {
+  FOCUSES,
+  type Equipment,
+  type Focus,
+  type ProgressionRule,
+  type WeightUnit,
+} from './exercise';
 import { formatWeight, LB_PER_KG, parseReps, parseWeight } from './format';
 import {
+  bestDay,
   daysBetween,
+  historyFor,
   isPowerLift,
+  lastFocus,
+  lastSets,
   lbOf,
   sessionEffort,
   setsLabel,
   shortDate,
+  STRENGTH_MAX_REPS,
   topSets,
   usualOf,
   workingSets,
+  type BestDay,
   type ExerciseHistory,
   type Explanation,
   type LoggedSet,
@@ -46,6 +58,14 @@ export function isWeightOptional(
   return equipment === 'bodyweight' || (previous.length > 0 && previous.every((p) => !p.weight));
 }
 
+/**
+ * The same, from the whole log: true if the last session of either focus had no
+ * weight. Weighted dips on strength days shouldn't make bodyweight ones need lb.
+ */
+export const isWeightOptionalFor = (equipment: Equipment, h: ExerciseHistory | null): boolean =>
+  isWeightOptional(equipment, []) ||
+  (h != null && FOCUSES.some((f) => isWeightOptional(equipment, lastSets(historyFor(h, f)))));
+
 // ─── Next target ────────────────────────────────────────────────────────────
 
 export type Plan = {
@@ -64,6 +84,25 @@ export const DEFAULT_PLAN: Plan = {
   incrementUnit: 'lb',
   rule: 'double',
 };
+
+/** Default rep range per focus. */
+const FOCUS_REPS: Record<Focus, Pick<Plan, 'repMin' | 'repMax'>> = {
+  hypertrophy: { repMin: DEFAULT_PLAN.repMin, repMax: DEFAULT_PLAN.repMax },
+  strength: { repMin: 3, repMax: STRENGTH_MAX_REPS },
+};
+
+/** Whether a rep range suits a focus. One that crosses 5 reps, like 4–6, suits both. */
+const suits = (plan: Plan, focus: Focus) =>
+  focus === 'strength' ? plan.repMin <= STRENGTH_MAX_REPS : plan.repMax > STRENGTH_MAX_REPS;
+
+/**
+ * What a new workout starts on: strength if the routine only asks for low reps,
+ * otherwise whatever you did last time.
+ */
+export function defaultFocus(h: ExerciseHistory | null, plan: Plan | null): Focus {
+  if (plan && !suits(plan, 'hypertrophy')) return 'strength';
+  return (h && lastFocus(h)) ?? 'hypertrophy';
+}
 
 export type TargetSet = { weight: number | null; unit: WeightUnit; reps: number };
 
@@ -110,20 +149,34 @@ export function repsSlipping(sessions: Session[]): Slip | null {
 
 export const bestReps = (sets: LoggedSet[]) => Math.max(...sets.map((s) => s.reps!));
 
-/** What to aim for next time, or null with no history (or for power lifts). */
-export function nextTarget(h: ExerciseHistory, plan: Plan | null, now: Date): Target | null {
+/**
+ * What to aim for next time, or null with no history (or for power lifts).
+ * `lastTrained` is for when `h` is only one focus: a break from strength days
+ * isn't a break from the exercise.
+ */
+export function nextTarget(
+  h: ExerciseHistory,
+  plan: Plan | null,
+  now: Date,
+  lastTrained?: Date,
+): Target | null {
   if (isPowerLift(h)) return null;
   const sessions = h.sessions.filter((s) => workingSets(s).length > 0);
   const last = sessions[sessions.length - 1];
   if (!last) return null;
 
-  const p = plan ?? DEFAULT_PLAN;
+  // A routine has one rep range. On a day with the other focus, keep its weight
+  // jump but use that focus's default reps.
+  const ownRange = plan != null && (h.focus == null || suits(plan, h.focus));
+  const p: Plan = ownRange
+    ? plan
+    : { ...(plan ?? DEFAULT_PLAN), ...FOCUS_REPS[h.focus ?? 'hypertrophy'] };
   const top = topSets(last);
   const first = top[0];
   const weighted = lbOf(first) > 0;
   const when = shortDate(last.date, now);
   const step = weighted ? convert(p.increment, p.incrementUnit, first.unit) : 0;
-  const daysOff = daysBetween(last.date, now);
+  const daysOff = daysBetween(lastTrained ?? last.date, now);
   const lightTwice =
     sessions.length >= 2 && sessions.slice(-2).every((s) => sessionEffort(s) === 'light');
   const effort = sessionEffort(last);
@@ -131,7 +184,12 @@ export function nextTarget(h: ExerciseHistory, plan: Plan | null, now: Date): Ta
   const looked = [
     { label: `${when}, top sets`, value: setsLabel(top) },
     ...(weighted && p.rule === 'double'
-      ? [{ label: plan ? 'Your rep range' : 'Default rep range', value: `${p.repMin}–${p.repMax}` }]
+      ? [
+          {
+            label: ownRange ? 'Your rep range' : 'Default rep range',
+            value: `${p.repMin}–${p.repMax}`,
+          },
+        ]
       : []),
   ];
 
@@ -256,7 +314,9 @@ export function nextTarget(h: ExerciseHistory, plan: Plan | null, now: Date): Ta
       claim: `Try ${setsLabel(top.map((s) => ({ ...s, reps: more(s.reps!) })))}`,
       looked: [
         ...looked,
-        ...(goal > allTime ? [{ label: 'Most ever', value: `${allTime} reps` }] : []),
+        ...(goal > allTime
+          ? [{ label: h.focus ? `Most, ${h.focus}` : 'Most ever', value: `${allTime} reps` }]
+          : []),
       ],
       how: capped
         ? `Add a rep until every top set hits ${p.repMax}, then add ${formatWeight(p.increment)} ${p.incrementUnit}.`
@@ -268,6 +328,31 @@ export function nextTarget(h: ExerciseHistory, plan: Plan | null, now: Date): Ta
             ? 'You rated it Light, so this may be too easy.'
             : 'You can’t add a rep forever. Matching last time is fine.',
     },
+  };
+}
+
+// ─── One focus at a time ────────────────────────────────────────────────────
+
+export type FocusGuide = {
+  /** The sets from the last session with this focus. */
+  previous: LoggedSet[];
+  /** The best session with this focus. */
+  best: BestDay | null;
+  target: Target | null;
+};
+
+/** Everything a workout card suggests for one focus, from that focus's sessions only. */
+export function focusGuide(
+  h: ExerciseHistory,
+  plan: Plan | null,
+  focus: Focus,
+  now: Date,
+): FocusGuide {
+  const own = historyFor(h, focus);
+  return {
+    previous: lastSets(own),
+    best: bestDay(own, now),
+    target: nextTarget(own, plan, now, h.sessions.at(-1)?.date),
   };
 }
 

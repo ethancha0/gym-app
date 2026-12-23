@@ -1,5 +1,5 @@
 import { exerciseNudge, homeInsights, trend } from './insights';
-import { nextTarget, type Plan } from './progression';
+import { focusGuide, nextTarget, type Plan } from './progression';
 import { history, NOW } from './testing/history';
 import { bestDay, currentMax, type Explanation } from './training';
 
@@ -61,6 +61,10 @@ describe('explanations take 10 seconds or less to read', () => {
         nextTarget(h, null, NOW)?.explanation,
         currentMax(h, NOW)?.explanation,
         bestDay(h, NOW)?.explanation,
+        ...(['strength', 'hypertrophy'] as const).flatMap((focus) => {
+          const g = focusGuide(h, plan, focus, NOW);
+          return [g.target?.explanation, g.best?.explanation];
+        }),
         trend(h, NOW).explanation,
         exerciseNudge(h, NOW)?.explanation,
         home.main?.explanation,

@@ -12,6 +12,7 @@ import { index, integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core
 import {
   EFFORTS,
   EQUIPMENT,
+  FOCUSES,
   PROGRESSION_RULES,
   WEIGHT_UNITS,
   MUSCLES,
@@ -132,6 +133,10 @@ export const sets = sqliteTable(
     // How hard the exercise's last set was. Only that set has one; null = not
     // rated, so the training math assumes 'till_failure'.
     effort: text('effort', { enum: EFFORTS }),
+    // Strength or hypertrophy: the switch on the exercise's card. The same on
+    // every set of that card. null = never picked (older or imported sets), so
+    // it's worked out from the reps (inferFocus in src/domain/training.ts).
+    focus: text('focus', { enum: FOCUSES }),
     // When the set first had its weight and reps. null = not done yet.
     completedAt: integer('completed_at', { mode: 'timestamp_ms' }),
     // Free text for one set (e.g. "left side only"). Mostly comes from CSV import.

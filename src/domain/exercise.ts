@@ -59,6 +59,18 @@ export const EFFORT_LABELS: Record<Effort, { title: string; detail: string }> = 
   beyond_failure: { title: 'Beyond failure', detail: 'Partial reps' },
 };
 
+/**
+ * What an exercise was trained for that day. The same exercise keeps a separate
+ * log for each, as if it were two exercises.
+ */
+export const FOCUSES = ['hypertrophy', 'strength'] as const;
+export type Focus = (typeof FOCUSES)[number];
+
+export const FOCUS_LABELS: Record<Focus, string> = {
+  hypertrophy: 'Hypertrophy',
+  strength: 'Strength',
+};
+
 /** 'front_delts' → 'Front delts': a display label for a muscle or equipment value. */
 export function labelFor(value: Muscle | Equipment): string {
   const words = value.replaceAll('_', ' ');

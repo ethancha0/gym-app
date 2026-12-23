@@ -8,13 +8,13 @@ import { AppText } from '@/components/ui/text';
 import { formatWeight } from '@/domain/format';
 import { placeholderForRow, type PlaceholderSet } from '@/domain/progression';
 import { cn } from '@/lib/utils';
-import { selectRecordTag, useActiveWorkout, type PreviousSet } from '@/stores/active-workout';
+import { selectRecordTag, useActiveWorkout } from '@/stores/active-workout';
 
 type SetRowProps = {
   setId: number;
   /** Position in the exercise, from 0. */
   index: number;
-  previous?: PreviousSet;
+  previous?: PlaceholderSet;
   /** The past sets behind the gray numbers: latest or best. */
   suggested: PlaceholderSet[];
 };

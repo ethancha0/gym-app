@@ -1,8 +1,8 @@
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, max, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, max, sql } from 'drizzle-orm';
 
 import { db } from '@/db/client';
 import { routineExercises, routines, sets, workouts } from '@/db/schema';
-import type { Effort } from '@/domain/exercise';
+import type { Effort, Focus } from '@/domain/exercise';
 import type { WorkoutChanges } from '@/domain/workout-edit';
 
 // Workouts are written to SQLite as they happen ("write-through"): starting a
@@ -99,15 +99,28 @@ export function setExerciseEffort(
   });
 }
 
+/** Saves whether an exercise is for strength or hypertrophy, on all of its sets. */
+export async function setExerciseFocus(workoutId: number, exerciseOrder: number, focus: Focus) {
+  await db
+    .update(sets)
+    .set({ focus })
+    .where(and(eq(sets.workoutId, workoutId), eq(sets.exerciseOrder, exerciseOrder)));
+}
+
 /** Adds an empty set at the end of one exercise in a workout. Returns its id. */
-export async function addSet(workoutId: number, exerciseId: number, exerciseOrder: number) {
+export async function addSet(
+  workoutId: number,
+  exerciseId: number,
+  exerciseOrder: number,
+  focus: Focus,
+) {
   const [{ last }] = await db
     .select({ last: max(sets.setOrder) })
     .from(sets)
     .where(and(eq(sets.workoutId, workoutId), eq(sets.exerciseOrder, exerciseOrder)));
   const [{ id }] = await db
     .insert(sets)
-    .values({ workoutId, exerciseId, exerciseOrder, setOrder: (last ?? -1) + 1 })
+    .values({ workoutId, exerciseId, exerciseOrder, focus, setOrder: (last ?? -1) + 1 })
     .returning({ id: sets.id });
   return id;
 }
@@ -195,41 +208,6 @@ export function applyWorkoutChanges(workoutId: number, changes: WorkoutChanges) 
 /** Deletes a workout; its sets go with it (ON DELETE CASCADE). */
 export async function discardWorkout(workoutId: number) {
   await db.delete(workouts).where(eq(workouts.id, workoutId));
-}
-
-/**
- * The "Previous" column: the completed working sets for an exercise from the
- * most recent *finished* workout that included it (excluding the current one).
- */
-export async function getPreviousSets(exerciseId: number, excludeWorkoutId: number) {
-  const [latest] = await db
-    .select({ workoutId: sets.workoutId })
-    .from(sets)
-    .innerJoin(workouts, eq(sets.workoutId, workouts.id))
-    .where(
-      and(
-        eq(sets.exerciseId, exerciseId),
-        eq(sets.isWarmup, false),
-        isNotNull(sets.completedAt),
-        isNotNull(workouts.finishedAt),
-        ne(workouts.id, excludeWorkoutId),
-      ),
-    )
-    .orderBy(desc(workouts.startedAt))
-    .limit(1);
-  if (!latest) return [];
-  return db
-    .select({ weight: sets.weight, weightUnit: sets.weightUnit, reps: sets.reps })
-    .from(sets)
-    .where(
-      and(
-        eq(sets.workoutId, latest.workoutId),
-        eq(sets.exerciseId, exerciseId),
-        eq(sets.isWarmup, false),
-        isNotNull(sets.completedAt),
-      ),
-    )
-    .orderBy(asc(sets.setOrder));
 }
 
 /**
