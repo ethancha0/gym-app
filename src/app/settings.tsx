@@ -9,7 +9,6 @@ import { Screen } from '@/components/screen';
 import { GroupedList, ListRow } from '@/components/ui/grouped-list';
 import { currentUserQuery } from '@/db/repositories/users';
 
-// Placeholder: becomes "Your Data" (CSV export/import) in Milestone 7.
 export default function SettingsScreen() {
   const { data } = useLiveQuery(currentUserQuery());
   const user = data[0];
@@ -50,8 +49,8 @@ export default function SettingsScreen() {
         {canUpgrade ? <ListRow title="Sign in with Apple" onPress={upgradeToApple} /> : null}
         <ListRow title="Sign Out" onPress={confirmSignOut} />
       </GroupedList>
-      <GroupedList header="Data" footer="Export and import arrive in Milestone 7.">
-        <ListRow title="Your Data" chevron />
+      <GroupedList header="Data" footer="Export or import your workouts as a CSV file.">
+        <ListRow title="Your Data" chevron onPress={() => router.push('/your-data')} />
       </GroupedList>
       {/* __DEV__ is true only in development; this row is stripped from release builds. */}
       {__DEV__ ? (

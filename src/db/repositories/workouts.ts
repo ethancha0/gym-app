@@ -175,6 +175,7 @@ export function historyQuery() {
       startedAt: workouts.startedAt,
       finishedAt: workouts.finishedAt,
       routineName: routines.name,
+      name: workouts.name,
       setCount: sql<number>`count(${sets.id})`,
       volumeLb: sql<number>`coalesce(sum(
         case when ${sets.isWarmup} = 0 then

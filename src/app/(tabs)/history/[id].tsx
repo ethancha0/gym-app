@@ -30,17 +30,21 @@ export default function WorkoutDetail() {
     month: 'long',
     day: 'numeric',
   });
-  const duration = workout.finishedAt
-    ? formatDuration(workout.finishedAt.getTime() - workout.startedAt.getTime())
-    : '';
+  // Imported workouts with no end time have finishedAt = startedAt.
+  const duration =
+    workout.finishedAt && workout.finishedAt.getTime() > workout.startedAt.getTime()
+      ? ` · ${formatDuration(workout.finishedAt.getTime() - workout.startedAt.getTime())}`
+      : '';
+  const title = workout.routine?.name ?? workout.name ?? 'Workout';
 
   return (
     <Screen>
-      <Stack.Screen options={{ title: workout.routine?.name ?? 'Workout' }} />
+      <Stack.Screen options={{ title }} />
       <View>
-        <AppText variant="title2">{workout.routine?.name ?? 'Workout'}</AppText>
+        <AppText variant="title2">{title}</AppText>
         <AppText variant="subheadline" tone="secondary">
-          {date} · {duration}
+          {date}
+          {duration}
         </AppText>
       </View>
       {groups.map((g) => (
@@ -53,10 +57,18 @@ export default function WorkoutDetail() {
               <AppText tone="secondary" numeric className="w-10">
                 {i + 1}
               </AppText>
-              <AppText numeric>
-                {s.weight != null ? `${formatWeight(s.weight)} ${s.weightUnit}` : 'Bodyweight'} ×{' '}
-                {s.reps ?? 0}
-              </AppText>
+              <View className="flex-1">
+                <AppText numeric>
+                  {s.weight != null ? `${formatWeight(s.weight)} ${s.weightUnit}` : 'Bodyweight'}
+                  {s.reps != null || s.durationSeconds == null ? ` × ${s.reps ?? 0}` : ''}
+                  {s.durationSeconds != null ? ` · ${s.durationSeconds} s` : ''}
+                </AppText>
+                {s.notes ? (
+                  <AppText variant="footnote" tone="secondary">
+                    {s.notes}
+                  </AppText>
+                ) : null}
+              </View>
             </View>
           ))}
         </Card>

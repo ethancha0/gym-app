@@ -53,6 +53,9 @@ export const exercises = sqliteTable('exercises', {
     .notNull()
     .default([]),
   isCustom: integer('is_custom', { mode: 'boolean' }).notNull().default(false),
+  // The Category label from an imported CSV (e.g. 'Power'). Written back on
+  // export so a round trip keeps labels that don't map to one muscle.
+  importCategory: text('import_category'),
 });
 
 export const routines = sqliteTable('routines', {
@@ -102,6 +105,8 @@ export const workouts = sqliteTable('workouts', {
   // if the app is killed mid-session.
   finishedAt: integer('finished_at', { mode: 'timestamp_ms' }),
   notes: text('notes'),
+  // Title for a workout that isn't tied to a routine (e.g. 'plyos' from a CSV import).
+  name: text('name'),
 });
 
 export const sets = sqliteTable(
@@ -125,6 +130,10 @@ export const sets = sqliteTable(
     rpe: real('rpe'),
     // null = not checked off yet.
     completedAt: integer('completed_at', { mode: 'timestamp_ms' }),
+    // Free text for one set (e.g. "left side only"). Mostly comes from CSV import.
+    notes: text('notes'),
+    // For timed sets like planks. Kept as the number the CSV had.
+    durationSeconds: real('duration_seconds'),
   },
   (t) => [
     index('sets_workout_idx').on(t.workoutId),

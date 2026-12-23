@@ -67,6 +67,7 @@ function RootNavigator() {
           options={{ ...sheetOptions, sheetAllowedDetents: [1] }}
         />
         <Stack.Screen name="settings" options={{ title: 'Settings' }} />
+        <Stack.Screen name="your-data" options={{ title: 'Your Data' }} />
         <Stack.Screen name="gallery" options={{ title: 'Component Gallery' }} />
         <Stack.Screen name="gallery-sheet" options={sheetOptions} />
         <Stack.Screen name="dev-db" options={{ title: 'Database' }} />

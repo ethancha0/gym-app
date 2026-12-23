@@ -15,6 +15,7 @@ type HistoryRow = {
   startedAt: Date;
   finishedAt: Date | null;
   routineName: string | null;
+  name: string | null;
   setCount: number;
   volumeLb: number;
 };
@@ -77,9 +78,11 @@ export default function HistoryScreen() {
           month: 'short',
           day: 'numeric',
         });
-        const duration = w.finishedAt
-          ? formatDuration(w.finishedAt.getTime() - w.startedAt.getTime())
-          : '';
+        // Imported workouts with no end time have finishedAt = startedAt.
+        const duration =
+          w.finishedAt && w.finishedAt.getTime() > w.startedAt.getTime()
+            ? `${formatDuration(w.finishedAt.getTime() - w.startedAt.getTime())} · `
+            : '';
         return (
           <Pressable
             onPress={() => router.push(`/history/${w.id}`)}
@@ -91,9 +94,10 @@ export default function HistoryScreen() {
             )}
           >
             <View className="flex-1">
-              <AppText numberOfLines={1}>{w.routineName ?? 'Workout'}</AppText>
+              <AppText numberOfLines={1}>{w.routineName ?? w.name ?? 'Workout'}</AppText>
               <AppText variant="subheadline" tone="secondary" numeric numberOfLines={1}>
-                {date} · {duration} · {w.setCount} sets · {formatVolume(w.volumeLb)} lb
+                {date} · {duration}
+                {w.setCount} sets · {formatVolume(w.volumeLb)} lb
               </AppText>
             </View>
             <Icon
