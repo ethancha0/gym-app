@@ -15,11 +15,17 @@ import { useActiveWorkout } from '@/stores/active-workout';
 // Sheet for choosing an exercise. Where the choice goes comes from the URL:
 //   /exercise-picker?target=workout            → the active workout
 //   /exercise-picker?target=routine&routineId=3 → routine 3
+//   /exercise-picker?target=replace&exerciseOrder=0 → swaps that exercise (editing a past workout)
 // A route can't receive a callback prop, so it receives plain params instead.
 
 export default function ExercisePicker() {
-  const { target, routineId } = useLocalSearchParams<{ target: string; routineId?: string }>();
+  const { target, routineId, exerciseOrder } = useLocalSearchParams<{
+    target: string;
+    routineId?: string;
+    exerciseOrder?: string;
+  }>();
   const addToWorkout = useActiveWorkout((s) => s.addExercise);
+  const replaceInWorkout = useActiveWorkout((s) => s.replaceExercise);
   const { data: exercises } = useLiveQuery(exercisesQuery());
   const [search, setSearch] = useState('');
   // The sheet swaps to the "New Exercise" form in place instead of opening
@@ -38,6 +44,8 @@ export default function ExercisePicker() {
   async function choose(exerciseId: number) {
     if (target === 'routine' && routineId) {
       await addExerciseToRoutine(Number(routineId), exerciseId);
+    } else if (target === 'replace' && exerciseOrder) {
+      await replaceInWorkout(Number(exerciseOrder), exerciseId);
     } else {
       await addToWorkout(exerciseId);
     }
@@ -57,7 +65,9 @@ export default function ExercisePicker() {
   return (
     <View className="flex-1 gap-3 pt-6">
       <View className="gap-3 px-4">
-        <AppText variant="title3">Add Exercise</AppText>
+        <AppText variant="title3">
+          {target === 'replace' ? 'Change Exercise' : 'Add Exercise'}
+        </AppText>
         <View className="h-10 flex-row items-center gap-2 rounded-input bg-surface-high px-3">
           <Icon name="magnifyingglass" size={15} className="text-label-secondary" />
           <TextInput

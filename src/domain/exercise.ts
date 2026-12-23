@@ -46,6 +46,19 @@ export type WeightUnit = (typeof WEIGHT_UNITS)[number];
 export const PROGRESSION_RULES = ['double', 'reps_first'] as const;
 export type ProgressionRule = (typeof PROGRESSION_RULES)[number];
 
+/**
+ * How hard the last set of an exercise was. Saved on that set; null means it
+ * was skipped, which the math treats as 'till_failure' but counts as assumed.
+ */
+export const EFFORTS = ['light', 'till_failure', 'beyond_failure'] as const;
+export type Effort = (typeof EFFORTS)[number];
+
+export const EFFORT_LABELS: Record<Effort, { title: string; detail: string }> = {
+  light: { title: 'Light', detail: 'Clean reps left' },
+  till_failure: { title: 'Till failure', detail: 'No clean reps' },
+  beyond_failure: { title: 'Beyond failure', detail: 'Partial reps' },
+};
+
 /** 'front_delts' → 'Front delts': a display label for a muscle or equipment value. */
 export function labelFor(value: Muscle | Equipment): string {
   const words = value.replaceAll('_', ' ');

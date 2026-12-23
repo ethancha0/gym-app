@@ -1,7 +1,23 @@
 import { create } from 'zustand';
 
-import type { Equipment, WeightUnit } from '@/domain/exercise';
-import { formatWeight, parseReps, parseWeight } from '@/domain/format';
+import type { Effort, Equipment, WeightUnit } from '@/domain/exercise';
+import { formatWeight, parseReps, parseWeight, toLb } from '@/domain/format';
+import {
+  isWeightOptional,
+  nextTarget,
+  setEntry,
+  type SetEntry,
+  type Target,
+} from '@/domain/progression';
+import {
+  bestDay,
+  personalRecords,
+  recordTags,
+  type BestDay,
+  type ExerciseHistory,
+  type Records,
+} from '@/domain/training';
+import { getPlans, loadHistories } from '@/db/repositories/training';
 import {
   addExerciseToWorkout,
   addSet,
@@ -10,17 +26,22 @@ import {
   finishWorkout,
   getPreviousSets,
   getWorkoutWithSets,
+  setExerciseEffort,
   updateSet,
 } from '@/db/repositories/workouts';
+import { getExercise } from '@/db/repositories/exercises';
+import { workoutChanges, type EditableSet } from '@/domain/workout-edit';
 import { onWorkoutFinished } from '@/lib/sheets-sync';
 
-// In-memory working copy of the workout that's open on screen.
+// In-memory working copy of the workout that's open on screen: the live one,
+// or a finished one being edited (`editing`). While editing, nothing here writes
+// to the database; edit-workout.tsx saves everything at once.
 //
 // Where state lives:
-// - SQLite is the source of truth. Every *committed* change is written there
-//   right away, so killing the app loses nothing.
-// - This store holds what the screen needs to render fast, including
-//   half-typed values ("18" on the way to "185") that aren't saved yet.
+// - SQLite is the source of truth. In a live workout, every keystroke is written there right away
+//   (there's no "done" button to wait for), so killing the app loses nothing.
+// - This store holds what the screen needs to render fast: the text as typed,
+//   and what the app worked out from past sessions (targets, records).
 // - Components subscribe with selectors (`useActiveWorkout(s => s.sets[id])`),
 //   so typing in one cell re-renders only that row, not the whole workout.
 
@@ -31,10 +52,18 @@ export type SetDraft = {
   weight: string;
   reps: string;
   weightUnit: WeightUnit;
-  completed: boolean;
+  /** Whether it counts yet: a set is done once it has its numbers. */
+  entry: SetEntry;
+  /** Extra info on an imported set, shown while editing: "60 s", "left side only". */
+  detail: string | null;
+  /** When it first became done. Finishing the workout drops sets without one. */
+  completedAt: Date | null;
 };
 
 export type PreviousSet = { weight: number | null; reps: number | null; weightUnit: WeightUnit };
+
+/** Which past sets the gray placeholders show. */
+export type PlaceholderMode = 'latest' | 'best';
 
 export type WorkoutExercise = {
   exerciseOrder: number;
@@ -43,10 +72,25 @@ export type WorkoutExercise = {
   equipment: Equipment;
   setIds: number[];
   previous: PreviousSet[];
+  /** Bodyweight exercises need only reps. */
+  weightOptional: boolean;
+  /** What to aim for next, or null for a new exercise. */
+  target: Target | null;
+  /** The all-time best session, for hard days. */
+  best: BestDay | null;
+  placeholders: PlaceholderMode;
+  history: ExerciseHistory | null;
+  records: Records | null;
+  /** How hard the last set was; null = not rated. */
+  effort: Effort | null;
 };
 
 type State = {
   workoutId: number | null;
+  /** Editing a finished workout, instead of logging a live one. */
+  editing: boolean;
+  /** The sets as saved, to compare with when editing. */
+  original: EditableSet[];
   startedAt: Date | null;
   title: string;
   exercises: WorkoutExercise[];
@@ -55,42 +99,112 @@ type State = {
 
 type Actions = {
   /** Loads a workout from the database into the store. */
-  load: (workoutId: number) => Promise<void>;
-  /** Updates a typed value in memory only (no database write). */
-  setField: (setId: number, field: 'weight' | 'reps', text: string) => void;
-  /** Saves a set's typed values to the database (call when editing ends). */
-  commitSet: (setId: number) => Promise<void>;
-  /**
-   * Checks a set off (or un-checks it). Empty fields are filled from the
-   * Previous column first. Returns false if there's no rep count to log.
-   */
-  toggleComplete: (setId: number) => Promise<boolean>;
+  load: (workoutId: number, options?: { editing?: boolean }) => Promise<void>;
+  /** Clears the store after editing. */
+  close: () => void;
+  /** Updates a typed value and saves it. The set is done once its numbers are in. */
+  setField: (setId: number, field: 'weight' | 'reps', text: string) => Promise<void>;
+  /** Rates how hard an exercise's last set was. null clears it. */
+  setEffort: (exerciseOrder: number, effort: Effort | null) => void;
+  setPlaceholders: (exerciseOrder: number, mode: PlaceholderMode) => void;
   addSet: (exerciseOrder: number) => Promise<void>;
   removeSet: (setId: number) => Promise<void>;
   addExercise: (exerciseId: number) => Promise<void>;
-  /** Returns whether the workout was saved to history (false = nothing completed). */
+  /** While editing: swaps in a different exercise and keeps its sets. */
+  replaceExercise: (exerciseOrder: number, exerciseId: number) => Promise<void>;
+  /** While editing: removes an exercise and all its sets. */
+  removeExercise: (exerciseOrder: number) => void;
+  /** Returns whether the workout was saved to history (false = no set was done). */
   finish: () => Promise<boolean>;
   discard: () => Promise<void>;
 };
 
 const initialState: State = {
   workoutId: null,
+  editing: false,
+  original: [],
   startedAt: null,
   title: '',
   exercises: [],
   sets: {},
 };
 
+const groupOf = (s: State, exerciseOrder: number) =>
+  s.exercises.find((e) => e.exerciseOrder === exerciseOrder);
+
+const emptySet = (id: number, exerciseOrder: number): SetDraft => ({
+  id,
+  exerciseOrder,
+  weight: '',
+  reps: '',
+  weightUnit: 'lb',
+  entry: 'empty',
+  detail: null,
+  completedAt: null,
+});
+
+/** A temporary id for a set added while editing: -1, -2, … */
+const newSetId = (s: State) => Math.min(0, ...Object.keys(s.sets).map(Number)) - 1;
+
+/** The sets on screen, each with its exercise and (on the last done set) the rating. */
+function editableSets(s: Pick<State, 'exercises' | 'sets'>) {
+  return s.exercises.flatMap((e) => {
+    const rated = e.setIds.findLast((id) => s.sets[id].entry === 'done') ?? e.setIds.at(-1);
+    return e.setIds.map((id) => {
+      const { weight, reps, weightUnit, entry } = s.sets[id];
+      return {
+        id,
+        exerciseOrder: e.exerciseOrder,
+        exerciseId: e.exerciseId,
+        weight,
+        reps,
+        weightUnit,
+        entry,
+        effort: id === rated ? e.effort : null,
+      };
+    });
+  });
+}
+
+/** What editing has changed so far. */
+export const selectChanges = (s: State) => workoutChanges(s.original, editableSets(s));
+
+/** Writes the rating onto the last done set (it moves if that set changes). */
+function saveEffort(s: State, exerciseOrder: number) {
+  const group = groupOf(s, exerciseOrder);
+  if (s.workoutId == null || !group) return;
+  const lastDone = group.setIds.findLast((id) => s.sets[id]?.entry === 'done') ?? null;
+  setExerciseEffort(s.workoutId, exerciseOrder, lastDone, group.effort);
+}
+
+/** "Best at 155" and the like for one set, or null. */
+export function selectRecordTag(s: State, setId: number): string | null {
+  const draft = s.sets[setId];
+  const group = draft && groupOf(s, draft.exerciseOrder);
+  if (draft?.entry !== 'done' || !group?.history || !group.records) return null;
+  const done = group.setIds.filter((id) => s.sets[id].entry === 'done');
+  const tags = recordTags(
+    group.history,
+    group.records,
+    done.map((id) => ({
+      weightLb: toLb(parseWeight(s.sets[id].weight) ?? 0, s.sets[id].weightUnit),
+      reps: parseReps(s.sets[id].reps) ?? 0,
+    })),
+  );
+  return tags[done.indexOf(setId)];
+}
+
 export const useActiveWorkout = create<State & Actions>()((set, get) => ({
   ...initialState,
 
-  load: async (workoutId) => {
+  load: async (workoutId, { editing = false } = {}) => {
     const workout = await getWorkoutWithSets(workoutId);
     if (!workout) {
       set(initialState);
       return;
     }
 
+    const sameWorkout = get().workoutId === workoutId;
     const exercises: WorkoutExercise[] = [];
     const drafts: Record<number, SetDraft> = {};
     for (const s of workout.sets) {
@@ -103,17 +217,31 @@ export const useActiveWorkout = create<State & Actions>()((set, get) => ({
           equipment: s.exercise.equipment,
           setIds: [],
           previous: [],
+          weightOptional: false,
+          target: null,
+          best: null,
+          // Adding an exercise reloads the workout; keep what was picked.
+          placeholders: (sameWorkout && groupOf(get(), s.exerciseOrder)?.placeholders) || 'latest',
+          history: null,
+          records: null,
+          effort: null,
         };
         exercises.push(group);
       }
       group.setIds.push(s.id);
+      group.effort ??= s.effort;
       drafts[s.id] = {
         id: s.id,
         exerciseOrder: s.exerciseOrder,
         weight: s.weight == null ? '' : formatWeight(s.weight),
         reps: s.reps == null ? '' : String(s.reps),
         weightUnit: s.weightUnit,
-        completed: s.completedAt != null,
+        entry: 'empty',
+        detail:
+          [s.isWarmup && 'Warm-up', s.durationSeconds != null && `${s.durationSeconds} s`, s.notes]
+            .filter(Boolean)
+            .join(' · ') || null,
+        completedAt: s.completedAt,
       };
     }
 
@@ -124,8 +252,64 @@ export const useActiveWorkout = create<State & Actions>()((set, get) => ({
       }),
     );
 
+    if (editing) {
+      // No targets, previous sets or records: those are about what to do next.
+      for (const e of exercises) {
+        const own = e.setIds
+          .map((id) => drafts[id])
+          .filter((d) => d.reps !== '')
+          .map((d) => ({ weight: parseWeight(d.weight) }));
+        e.weightOptional = isWeightOptional(e.equipment, own.length > 0 ? own : e.previous);
+        e.previous = [];
+        for (const id of e.setIds) {
+          drafts[id].entry = setEntry(drafts[id].weight, drafts[id].reps, e.weightOptional);
+        }
+      }
+      const opened = { exercises, sets: drafts };
+      set({
+        ...opened,
+        workoutId,
+        editing: true,
+        original: editableSets(opened),
+        startedAt: workout.startedAt,
+        title: workout.routine?.name ?? workout.name ?? 'Workout',
+      });
+      return;
+    }
+
+    // Work out targets and records from every past session of these exercises.
+    const [histories, plans] = await Promise.all([
+      loadHistories([...new Set(exercises.map((e) => e.exerciseId))]),
+      workout.routineId == null ? null : getPlans(workout.routineId),
+    ]);
+    const now = new Date();
+    for (const e of exercises) {
+      e.weightOptional = isWeightOptional(e.equipment, e.previous);
+      e.history = histories.find((h) => h.id === e.exerciseId) ?? null;
+      if (!e.history) continue;
+      e.records = personalRecords(e.history);
+      e.best = bestDay(e.history, now);
+      e.target = nextTarget(e.history, plans?.get(e.exerciseId) ?? null, now);
+    }
+
+    // "Done" comes from the numbers, so make completed_at agree with them.
+    // They can differ in a workout started before the checkmark was removed.
+    for (const e of exercises) {
+      for (const id of e.setIds) {
+        const d = drafts[id];
+        d.entry = setEntry(d.weight, d.reps, e.weightOptional);
+        const completedAt = d.entry === 'done' ? (d.completedAt ?? now) : null;
+        if (completedAt !== d.completedAt) {
+          d.completedAt = completedAt;
+          await updateSet(id, { completedAt });
+        }
+      }
+    }
+
     set({
       workoutId,
+      editing: false,
+      original: [],
       startedAt: workout.startedAt,
       title: workout.routine?.name ?? 'Workout',
       exercises,
@@ -133,68 +317,60 @@ export const useActiveWorkout = create<State & Actions>()((set, get) => ({
     });
   },
 
-  setField: (setId, field, text) =>
+  setField: async (setId, field, text) => {
+    const before = get().sets[setId];
+    const group = before && groupOf(get(), before.exerciseOrder);
+    if (!group) return;
+    const draft = { ...before, [field]: text };
+    draft.entry = setEntry(draft.weight, draft.reps, group.weightOptional);
+    draft.completedAt = draft.entry === 'done' ? (before.completedAt ?? new Date()) : null;
     // Spread to create new objects: Zustand (like React state) detects
     // changes by reference, so mutating in place wouldn't re-render.
-    set((s) => ({ sets: { ...s.sets, [setId]: { ...s.sets[setId], [field]: text } } })),
-
-  commitSet: async (setId) => {
-    const draft = get().sets[setId];
-    if (!draft) return;
-    await updateSet(setId, { weight: parseWeight(draft.weight), reps: parseReps(draft.reps) });
-  },
-
-  toggleComplete: async (setId) => {
-    const { sets: drafts, exercises } = get();
-    const draft = drafts[setId];
-    if (!draft) return false;
-
-    if (draft.completed) {
-      set((s) => ({ sets: { ...s.sets, [setId]: { ...draft, completed: false } } }));
-      await updateSet(setId, { completedAt: null });
-      return true;
-    }
-
-    // Fill empty fields from the matching Previous set, like a pre-filled form.
-    const group = exercises.find((e) => e.exerciseOrder === draft.exerciseOrder);
-    const prev = group?.previous[group.setIds.indexOf(setId)];
-    const weightText = draft.weight || (prev?.weight != null ? formatWeight(prev.weight) : '');
-    const repsText = draft.reps || (prev?.reps != null ? String(prev.reps) : '');
-    const reps = parseReps(repsText);
-    if (reps == null) return false;
-
-    set((s) => ({
-      sets: {
-        ...s.sets,
-        [setId]: { ...draft, weight: weightText, reps: repsText, completed: true },
-      },
-    }));
+    set((s) => ({ sets: { ...s.sets, [setId]: draft } }));
+    if (get().editing) return;
     await updateSet(setId, {
-      weight: parseWeight(weightText),
-      reps,
-      completedAt: new Date(),
+      weight: parseWeight(draft.weight),
+      reps: parseReps(draft.reps),
+      completedAt: draft.completedAt,
     });
-    return true;
+    // A set was finished or emptied, so a different one may now be the last.
+    if (draft.entry !== before.entry && group.effort) saveEffort(get(), draft.exerciseOrder);
   },
+
+  setEffort: (exerciseOrder, effort) => {
+    set((s) => ({
+      exercises: s.exercises.map((e) => (e.exerciseOrder === exerciseOrder ? { ...e, effort } : e)),
+    }));
+    if (!get().editing) saveEffort(get(), exerciseOrder);
+  },
+
+  setPlaceholders: (exerciseOrder, mode) =>
+    set((s) => ({
+      exercises: s.exercises.map((e) =>
+        e.exerciseOrder === exerciseOrder ? { ...e, placeholders: mode } : e,
+      ),
+    })),
 
   addSet: async (exerciseOrder) => {
-    const { workoutId, exercises } = get();
+    const { workoutId, exercises, editing } = get();
     const group = exercises.find((e) => e.exerciseOrder === exerciseOrder);
     if (workoutId == null || !group) return;
-    const id = await addSet(workoutId, group.exerciseId, exerciseOrder);
+    const id = editing ? newSetId(get()) : await addSet(workoutId, group.exerciseId, exerciseOrder);
     set((s) => ({
       exercises: s.exercises.map((e) =>
         e.exerciseOrder === exerciseOrder ? { ...e, setIds: [...e.setIds, id] } : e,
       ),
       sets: {
         ...s.sets,
-        [id]: { id, exerciseOrder, weight: '', reps: '', weightUnit: 'lb', completed: false },
+        [id]: emptySet(id, exerciseOrder),
       },
     }));
   },
 
   removeSet: async (setId) => {
-    await deleteSet(setId);
+    const order = get().sets[setId]?.exerciseOrder;
+    const { editing } = get();
+    if (!editing) await deleteSet(setId);
     set((s) => {
       const { [setId]: _removed, ...rest } = s.sets;
       return {
@@ -204,14 +380,93 @@ export const useActiveWorkout = create<State & Actions>()((set, get) => ({
           .filter((e) => e.setIds.length > 0),
       };
     });
+    if (!editing && order != null && groupOf(get(), order)?.effort) saveEffort(get(), order);
   },
 
   addExercise: async (exerciseId) => {
-    const { workoutId, load } = get();
+    const { workoutId, load, editing } = get();
     if (workoutId == null) return;
+    if (editing) {
+      const exercise = await getExercise(exerciseId);
+      if (!exercise) return;
+      const { exercises, original } = get();
+      const orders = [...exercises, ...original].map((e) => e.exerciseOrder);
+      const exerciseOrder = Math.max(-1, ...orders) + 1;
+      const id = newSetId(get());
+      set((s) => ({
+        exercises: [
+          ...s.exercises,
+          {
+            exerciseOrder,
+            exerciseId,
+            name: exercise.name,
+            equipment: exercise.equipment,
+            setIds: [id],
+            previous: [],
+            weightOptional: isWeightOptional(exercise.equipment, []),
+            target: null,
+            best: null,
+            placeholders: 'latest',
+            history: null,
+            records: null,
+            effort: null,
+          },
+        ],
+        sets: { ...s.sets, [id]: emptySet(id, exerciseOrder) },
+      }));
+      return;
+    }
     await addExerciseToWorkout(workoutId, exerciseId);
     await load(workoutId);
   },
+
+  replaceExercise: async (exerciseOrder, exerciseId) => {
+    const exercise = await getExercise(exerciseId);
+    if (!exercise || !get().editing) return;
+    set((s) => {
+      const group = groupOf(s, exerciseOrder);
+      if (!group) return s;
+      // Keep "reps are enough" if these sets already have no weight.
+      const own = group.setIds
+        .map((id) => s.sets[id])
+        .filter((d) => d.reps !== '')
+        .map((d) => ({ weight: parseWeight(d.weight) }));
+      const weightOptional = isWeightOptional(exercise.equipment, own);
+      const sets = { ...s.sets };
+      for (const id of group.setIds) {
+        sets[id] = {
+          ...sets[id],
+          entry: setEntry(sets[id].weight, sets[id].reps, weightOptional),
+        };
+      }
+      return {
+        sets,
+        exercises: s.exercises.map((e) =>
+          e.exerciseOrder === exerciseOrder
+            ? {
+                ...e,
+                exerciseId,
+                name: exercise.name,
+                equipment: exercise.equipment,
+                weightOptional,
+              }
+            : e,
+        ),
+      };
+    });
+  },
+
+  removeExercise: (exerciseOrder) => {
+    if (!get().editing) return;
+    set((s) => ({
+      exercises: s.exercises.filter((e) => e.exerciseOrder !== exerciseOrder),
+      sets: Object.fromEntries(
+        Object.entries(s.sets).filter(([, d]) => d.exerciseOrder !== exerciseOrder),
+      ),
+    }));
+  },
+
+  close: () => set(initialState),
 
   finish: async () => {
     const { workoutId } = get();

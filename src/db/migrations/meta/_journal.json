@@ -43,6 +43,13 @@
       "when": 1798049589356,
       "tag": "0005_sheets_sync",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1798054738199,
+      "tag": "0006_set_effort",
+      "breakpoints": true
     }
   ]
 }

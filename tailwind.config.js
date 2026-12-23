@@ -38,6 +38,7 @@ module.exports = {
         'on-accent': colors.onAccent,
         'completed-row': colors.completedRow,
         warning: colors.warning,
+        destructive: colors.destructive,
         'switch-off': colors.switchOff,
       },
       fontSize,

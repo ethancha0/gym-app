@@ -10,6 +10,7 @@ import { relations } from 'drizzle-orm';
 import { index, integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 import {
+  EFFORTS,
   EQUIPMENT,
   PROGRESSION_RULES,
   WEIGHT_UNITS,
@@ -128,7 +129,10 @@ export const sets = sqliteTable(
     weightUnit: text('weight_unit', { enum: WEIGHT_UNITS }).notNull().default('lb'),
     reps: integer('reps'),
     rpe: real('rpe'),
-    // null = not checked off yet.
+    // How hard the exercise's last set was. Only that set has one; null = not
+    // rated, so the training math assumes 'till_failure'.
+    effort: text('effort', { enum: EFFORTS }),
+    // When the set first had its weight and reps. null = not done yet.
     completedAt: integer('completed_at', { mode: 'timestamp_ms' }),
     // Free text for one set (e.g. "left side only"). Mostly comes from CSV import.
     notes: text('notes'),

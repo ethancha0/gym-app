@@ -18,6 +18,7 @@ const colors = {
   onAccent: '#1C1A1F',
   completedRow: '#232126',
   warning: '#E8C27A',
+  destructive: '#FF6961',
   switchOff: '#39393D',
 };
 

@@ -16,6 +16,11 @@ export function exercisesQuery() {
   return db.select().from(exercises).orderBy(asc(exercises.name));
 }
 
+export async function getExercise(id: number) {
+  const [row] = await db.select().from(exercises).where(eq(exercises.id, id)).limit(1);
+  return row;
+}
+
 export async function getExerciseBySlug(slug: string) {
   const [row] = await db.select().from(exercises).where(eq(exercises.slug, slug)).limit(1);
   return row;

@@ -1,4 +1,4 @@
-import { asc, count, eq, inArray, isNotNull, like } from 'drizzle-orm';
+import { and, asc, count, eq, gte, inArray, isNotNull, like, lt } from 'drizzle-orm';
 
 import { db } from '@/db/client';
 import { settings, sheetOutbox, workouts } from '@/db/schema';
@@ -12,6 +12,7 @@ const KEY = {
   secret: 'sheets.secret',
   lastSyncedAt: 'sheets.lastSyncedAt',
   lastError: 'sheets.lastError',
+  deleted: 'sheets.deleted',
 } as const;
 
 async function setSetting(key: string, value: string) {
@@ -65,7 +66,7 @@ export async function saveSheetsUrl(url: string) {
 export async function disconnectSheets() {
   await db
     .delete(settings)
-    .where(inArray(settings.key, [KEY.url, KEY.lastError, KEY.lastSyncedAt]));
+    .where(inArray(settings.key, [KEY.url, KEY.lastError, KEY.lastSyncedAt, KEY.deleted]));
   await db.delete(sheetOutbox);
 }
 
@@ -85,9 +86,13 @@ export function outboxCountQuery() {
   return db.select({ n: count() }).from(sheetOutbox);
 }
 
-/** Queues one finished workout. Queuing it again before it's sent does nothing. */
+/** Queues one finished workout, new or edited. Queuing it again refreshes its time. */
 export async function queueWorkout(workoutId: number) {
-  await db.insert(sheetOutbox).values({ workoutId }).onConflictDoNothing();
+  const queuedAt = new Date();
+  await db
+    .insert(sheetOutbox)
+    .values({ workoutId, queuedAt })
+    .onConflictDoUpdate({ target: sheetOutbox.workoutId, set: { queuedAt } });
 }
 
 /** Queues every finished workout (to fill a new sheet, or resend everything). */
@@ -105,19 +110,60 @@ export async function queueAllFinishedWorkouts() {
   return rows.length;
 }
 
-/** The oldest queued workout ids. */
-export async function nextQueuedWorkoutIds(limit: number) {
-  const rows = await db
-    .select({ workoutId: sheetOutbox.workoutId })
+export type QueuedWorkout = { workoutId: number; queuedAt: Date };
+
+/** The oldest queued workouts. */
+export async function nextQueuedWorkouts(limit: number): Promise<QueuedWorkout[]> {
+  return db
+    .select({ workoutId: sheetOutbox.workoutId, queuedAt: sheetOutbox.queuedAt })
     .from(sheetOutbox)
     .orderBy(asc(sheetOutbox.queuedAt), asc(sheetOutbox.workoutId))
     .limit(limit);
-  return rows.map((r) => r.workoutId);
 }
 
-export async function removeFromOutbox(workoutIds: number[]) {
-  if (workoutIds.length === 0) return;
-  await db.delete(sheetOutbox).where(inArray(sheetOutbox.workoutId, workoutIds));
+/** Removes sent workouts, except any queued again (edited) while they were being sent. */
+export async function removeFromOutbox(sent: QueuedWorkout[]) {
+  for (const q of sent) {
+    await db
+      .delete(sheetOutbox)
+      .where(and(eq(sheetOutbox.workoutId, q.workoutId), eq(sheetOutbox.queuedAt, q.queuedAt)));
+  }
+}
+
+// ─── Deleted workouts ───────────────────────────────────────────────────────
+// Deleting a workout also deletes its outbox row, so what the sheet still has
+// to remove is remembered here, by the start time that identifies its rows.
+
+export async function getDeletedStarts(): Promise<Date[]> {
+  const value = await getSetting(KEY.deleted);
+  return value ? (JSON.parse(value) as number[]).map((ms) => new Date(ms)) : [];
+}
+
+export async function addDeletedStart(startedAt: Date) {
+  const starts = (await getDeletedStarts()).map(Number);
+  await setSetting(KEY.deleted, JSON.stringify([...new Set([...starts, Number(startedAt)])]));
+}
+
+export async function removeDeletedStarts(sent: Date[]) {
+  const done = new Set(sent.map(Number));
+  const left = (await getDeletedStarts()).map(Number).filter((ms) => !done.has(ms));
+  await setSetting(KEY.deleted, JSON.stringify(left));
+}
+
+/** Finished workouts that share a start minute, which is how the sheet tells them apart. */
+export async function finishedInSameMinute(startedAt: Date): Promise<number[]> {
+  const from = new Date(Math.floor(Number(startedAt) / 60_000) * 60_000);
+  const rows = await db
+    .select({ id: workouts.id })
+    .from(workouts)
+    .where(
+      and(
+        isNotNull(workouts.finishedAt),
+        gte(workouts.startedAt, from),
+        lt(workouts.startedAt, new Date(Number(from) + 60_000)),
+      ),
+    );
+  return rows.map((r) => r.id);
 }
 
 export async function finishedWorkoutCount() {

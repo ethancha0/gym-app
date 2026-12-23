@@ -6,6 +6,7 @@ import {
   parseReps,
   parseWeight,
   toLb,
+  workoutLine,
 } from './format';
 
 describe('parseWeight', () => {
@@ -59,5 +60,16 @@ describe('formatting', () => {
     expect(formatDuration(4_500_000)).toBe('1 h 15 min');
     expect(formatDuration(7_200_000)).toBe('2 h');
     expect(formatDuration(10_000)).toBe('1 min');
+  });
+});
+
+describe('workoutLine', () => {
+  const startedAt = new Date(2026, 11, 23, 18);
+  it('leaves out an unknown length', () => {
+    const w = { startedAt, setCount: 1, volumeLb: 1120 };
+    expect(workoutLine({ ...w, finishedAt: new Date(2026, 11, 23, 18, 58) })).toBe(
+      '58 min · 1 set · 1,120 lb',
+    );
+    expect(workoutLine({ ...w, finishedAt: startedAt, setCount: 3 })).toBe('3 sets · 1,120 lb');
   });
 });

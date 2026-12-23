@@ -24,6 +24,7 @@ const TONES = {
   accent: 'text-accent',
   onAccent: 'text-on-accent',
   warning: 'text-warning',
+  destructive: 'text-destructive',
 } as const;
 
 type TextVariant = keyof typeof VARIANTS;

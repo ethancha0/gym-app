@@ -7,7 +7,7 @@ import { Icon } from '@/components/ui/icon';
 import { SectionHeader } from '@/components/ui/section-header';
 import { AppText } from '@/components/ui/text';
 import { historyQuery } from '@/db/repositories/workouts';
-import { formatDuration, formatVolume } from '@/domain/format';
+import { workoutLine } from '@/domain/format';
 import { cn } from '@/lib/utils';
 
 type HistoryRow = {
@@ -78,11 +78,6 @@ export default function HistoryScreen() {
           month: 'short',
           day: 'numeric',
         });
-        // Imported workouts with no end time have finishedAt = startedAt.
-        const duration =
-          w.finishedAt && w.finishedAt.getTime() > w.startedAt.getTime()
-            ? `${formatDuration(w.finishedAt.getTime() - w.startedAt.getTime())} · `
-            : '';
         return (
           <Pressable
             onPress={() => router.push(`/history/${w.id}`)}
@@ -96,8 +91,7 @@ export default function HistoryScreen() {
             <View className="flex-1">
               <AppText numberOfLines={1}>{w.routineName ?? w.name ?? 'Workout'}</AppText>
               <AppText variant="subheadline" tone="secondary" numeric numberOfLines={1}>
-                {date} · {duration}
-                {w.setCount} sets · {formatVolume(w.volumeLb)} lb
+                {date} · {workoutLine(w)}
               </AppText>
             </View>
             <Icon

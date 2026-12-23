@@ -24,18 +24,21 @@ export type SheetsPayload = { secret: string; workouts: SheetsWorkout[] };
 /**
  * The request body for a batch of workouts. Each workout is keyed by its start
  * minute; the script replaces any rows it already has for that key, so
- * sending the same workout twice never duplicates it.
+ * sending the same workout twice never duplicates it. A deleted workout is sent
+ * with no rows, which removes the ones the sheet has.
  */
-export function buildSheetsPayload(secret: string, workouts: ExportWorkout[]): SheetsPayload {
-  return {
-    secret,
-    workouts: workouts.map((w) => ({
-      start: formatCsvDate(w.startedAt),
-      rows: workoutCells(w).map((cells) =>
-        cells.map((v, i) => (NUMERIC_COLUMNS.has(CSV_COLUMNS[i]) && v !== '' ? Number(v) : v)),
-      ),
-    })),
-  };
+export function buildSheetsPayload(
+  secret: string,
+  workouts: ExportWorkout[],
+  deletedStarts: string[] = [],
+): SheetsPayload {
+  const sent = workouts.map((w) => ({
+    start: formatCsvDate(w.startedAt),
+    rows: workoutCells(w).map((cells) =>
+      cells.map((v, i) => (NUMERIC_COLUMNS.has(CSV_COLUMNS[i]) && v !== '' ? Number(v) : v)),
+    ),
+  }));
+  return { secret, workouts: [...sent, ...deletedStarts.map((start) => ({ start, rows: [] }))] };
 }
 
 export class SheetsSyncError extends Error {}

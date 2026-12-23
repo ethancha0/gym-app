@@ -47,6 +47,22 @@ export function formatElapsed(ms: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
 }
 
+/** "58 min · 12 sets · 9,450 lb", for lists of finished workouts. */
+export function workoutLine(w: {
+  startedAt: Date;
+  finishedAt: Date | null;
+  setCount: number;
+  volumeLb: number;
+}): string {
+  // Imported workouts with no end time have finishedAt = startedAt.
+  const ms = w.finishedAt ? w.finishedAt.getTime() - w.startedAt.getTime() : 0;
+  return [
+    ...(ms > 0 ? [formatDuration(ms)] : []),
+    `${w.setCount} ${w.setCount === 1 ? 'set' : 'sets'}`,
+    `${formatVolume(w.volumeLb)} lb`,
+  ].join(' · ');
+}
+
 /** Workout length for lists: 3_480_000 → "58 min", 4_500_000 → "1 h 15 min". */
 export function formatDuration(ms: number): string {
   const minutes = Math.max(1, Math.round(ms / 60_000));

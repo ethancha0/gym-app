@@ -7,6 +7,7 @@ import m0002 from './0002_add_users_signed_in.sql';
 import m0003 from './0003_add_set_notes.sql';
 import m0004 from './0004_csv_import_fields.sql';
 import m0005 from './0005_sheets_sync.sql';
+import m0006 from './0006_set_effort.sql';
 
   export default {
     journal,
@@ -16,7 +17,8 @@ m0001,
 m0002,
 m0003,
 m0004,
-m0005
+m0005,
+m0006
     }
   }
   

@@ -4,15 +4,20 @@ import { AppState } from 'react-native';
 
 import { loadExportWorkouts } from '@/db/repositories/data-transfer';
 import {
+  addDeletedStart,
+  finishedInSameMinute,
+  getDeletedStarts,
   getOrCreateSheetsSecret,
   getSheetsConfig,
-  nextQueuedWorkoutIds,
+  nextQueuedWorkouts,
   queueWorkout,
   recordSheetsError,
   recordSheetsSuccess,
+  removeDeletedStarts,
   removeFromOutbox,
   saveSheetsUrl,
 } from '@/db/repositories/sheets-sync';
+import { formatCsvDate } from '@/domain/csv';
 import {
   buildSheetsPayload,
   parseSheetsReply,
@@ -82,28 +87,41 @@ async function runSync(): Promise<SyncResult> {
 
   let sent = 0;
   for (;;) {
-    const ids = await nextQueuedWorkoutIds(BATCH);
-    if (ids.length === 0) break;
+    const queued = await nextQueuedWorkouts(BATCH);
+    const deleted = await getDeletedStarts();
+    if (queued.length === 0 && deleted.length === 0) break;
     // Only finished workouts load; any id that doesn't is dropped below.
-    const loaded = await loadExportWorkouts(ids);
+    const loaded = await loadExportWorkouts(queued.map((q) => q.workoutId));
     try {
-      await post(config.url, buildSheetsPayload(config.secret, loaded));
+      await post(config.url, buildSheetsPayload(config.secret, loaded, deleted.map(formatCsvDate)));
     } catch (e) {
       const message = (e as Error).message;
       await recordSheetsError(message);
       return { error: message };
     }
-    await removeFromOutbox(ids);
+    await removeFromOutbox(queued);
+    if (deleted.length > 0) await removeDeletedStarts(deleted);
     sent += loaded.length;
   }
   await recordSheetsSuccess(new Date());
   return { sent };
 }
 
-/** Called when a workout is saved: queue it (if sync is set up) and try to send it. */
+/** Called when a workout is saved or edited: queue it (if sync is set up) and try to send it. */
 export async function onWorkoutFinished(workoutId: number) {
   if (!(await getSheetsConfig())) return;
   await queueWorkout(workoutId);
+  await syncToSheets();
+}
+
+/** Called after a workout is deleted: remove its rows from the sheet too. */
+export async function onWorkoutDeleted(startedAt: Date) {
+  if (!(await getSheetsConfig())) return;
+  const others = await finishedInSameMinute(startedAt);
+  // The sheet can't tell workouts from the same minute apart, so sending the
+  // one that's left is what replaces the deleted one's rows.
+  if (others.length > 0) for (const id of others) await queueWorkout(id);
+  else await addDeletedStart(startedAt);
   await syncToSheets();
 }
 

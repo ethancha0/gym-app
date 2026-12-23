@@ -215,6 +215,18 @@ describe('Apps Script', () => {
     ]);
   });
 
+  it('removes a deleted workout and leaves the others', () => {
+    const { post, rows } = loadScript(secret);
+    post(
+      buildSheetsPayload(secret, [
+        workout(20, [['Squat', 225, 5]]),
+        workout(22, [['Bench Press', 185, 5]]),
+      ]),
+    );
+    post(buildSheetsPayload(secret, [], ['2026-12-22 18:00']));
+    expect(rows()).toEqual(['2026-12-20 18:00 Squat 225x5']);
+  });
+
   it('accepts an empty test request', () => {
     const { post } = loadScript(secret);
     expect(post({ secret, workouts: [] })).toMatchObject({ ok: true, rows: 0 });

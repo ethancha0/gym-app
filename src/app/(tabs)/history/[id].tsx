@@ -1,19 +1,24 @@
-import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
-import { Stack, useLocalSearchParams } from 'expo-router';
-import { View } from 'react-native';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { useCallback } from 'react';
+import { Alert, View } from 'react-native';
 
 import { Screen } from '@/components/screen';
+import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { AppText } from '@/components/ui/text';
 import { getWorkoutWithSets } from '@/db/repositories/workouts';
 import { formatDuration, formatWeight } from '@/domain/format';
+import { useFocusLoad } from '@/hooks/use-focus-load';
+import { deleteFinishedWorkout } from '@/lib/edit-history';
 
-// Read-only view of a finished workout: same columns as the active workout,
-// without inputs.
+// A finished workout. Edit opens it with the same fields as a live workout.
 export default function WorkoutDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const workoutId = Number(id);
-  const { data: workout } = useLiveQuery(getWorkoutWithSets(workoutId), [workoutId]);
+  // Reloads on return from the edit screen. (A live query here would miss set
+  // changes: it only watches the workouts table.)
+  const load = useCallback(async () => (await getWorkoutWithSets(workoutId)) ?? null, [workoutId]);
+  const workout = useFocusLoad(load);
 
   if (!workout) return <Screen />;
 
@@ -37,9 +42,44 @@ export default function WorkoutDetail() {
       : '';
   const title = workout.routine?.name ?? workout.name ?? 'Workout';
 
+  function handleDelete() {
+    if (!workout) return;
+    const count = `${workout.sets.length} ${workout.sets.length === 1 ? 'set' : 'sets'}`;
+    Alert.alert(
+      'Delete this workout?',
+      `${title} on ${date}, with ${count}. This can’t be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            await deleteFinishedWorkout(workout);
+            router.back();
+          },
+        },
+      ],
+    );
+  }
+
   return (
     <Screen>
-      <Stack.Screen options={{ title }} />
+      <Stack.Screen
+        options={{
+          title,
+          headerRight: () => (
+            <Button
+              variant="plain"
+              size="compact"
+              onPress={() =>
+                router.push({ pathname: '/edit-workout', params: { id: String(workoutId) } })
+              }
+            >
+              <AppText>Edit</AppText>
+            </Button>
+          ),
+        }}
+      />
       <View>
         <AppText variant="title2">{title}</AppText>
         <AppText variant="subheadline" tone="secondary">
@@ -73,6 +113,9 @@ export default function WorkoutDetail() {
           ))}
         </Card>
       ))}
+      <Button variant="secondary" onPress={handleDelete}>
+        <AppText tone="destructive">Delete Workout</AppText>
+      </Button>
     </Screen>
   );
 }

@@ -137,3 +137,38 @@ One section per milestone: decisions, React Native concepts, and open questions.
 
 - Apple sign-in hasn't been tried on a real iPhone yet (the simulator reports it unavailable).
 - Metro logged "Unable to get the view config for default view from module ExpoAppleAuthentication" on the simulator; confirm the Apple button renders on the phone.
+
+---
+
+## Milestone 4 — Training insights
+
+### Decisions
+
+- **No checkmark: a set is done when its weight and reps are both filled in** (bodyweight needs only reps; 0 reps is a logged miss). `setEntry()` is the one rule, used by the store, the rows and Finish. A half-filled set isn't kept, and the row says what's missing.
+- **Every keystroke is saved.** Before, values were saved when leaving a field or tapping the checkmark. Without a checkmark there's no "I'm done" moment, so waiting could lose the last number typed.
+- **Suggested numbers are placeholders, never values.** Otherwise untouched sets would look finished.
+- **Latest / Best switch on each exercise.** The gray numbers are your latest sets, or your all-time best session (ranked by its best set's estimated 1RM) for days you plan to go hard. The "Try 155 × 7" line stays separate. The choice lasts for that workout and isn't stored in the database.
+- **Effort is stored as `null` when skipped**, not as "till failure". The math assumes till failure but can still tell a rating from a guess, and a guess never raises confidence.
+- **All the math is pure TypeScript in `src/domain/`** and is calculated from the log each time instead of being stored. Nothing goes stale after an edit or import; the whole log takes about 20 ms on the Mac.
+- **Every claim carries its own `Explanation`** (the numbers, the rule, why it could be wrong), built by the function that makes the claim, so the ⓘ sheet can't drift from the real rule. A test caps each at 45 words, about 10 seconds.
+- **"Usual" is the median of up to 8 earlier sessions.** Slipping and declining nudges need you to end below it, so one great day followed by normal ones stays quiet. With fewer than 3 earlier sessions at that weight there's no "usual", so no slipping nudge.
+- **Nudges only for lifts being trained now** (3+ sessions in 6 weeks, one in the last 3). A plateau also needs 4 sessions over 14+ days.
+- **The chart is made of plain Views.** A drawing library (SVG, Skia) has native code and would need a new build on the phone.
+- **Editing a past workout works on a copy until Save.** The live workout saves every keystroke, but doing that to history could lose a set if the app closed while a number was half retyped. Save writes everything in one transaction, so it's all or nothing. — `src/app/edit-workout.tsx`, `src/domain/workout-edit.ts`
+- **Only changed sets are checked and written**, so imported sets with no weight or reps (planks) survive an edit untouched.
+- **Google Sheets follows edits and deletes.** An edited workout is queued again; a deleted one is remembered by its start time and sent with no rows, which the existing script treats as "remove". No new script needed.
+
+### React Native concepts
+
+- **`useFocusEffect` vs. `useLiveQuery`:** tabs stay mounted, so a normal effect wouldn't run again on return. `useFocusLoad` reloads when the screen comes into view; a live query would redo all the math for every row of a CSV import. — `src/hooks/use-focus-load.ts`
+- **Drizzle's `useLiveQuery` watches one table**, the one in `from()`. Changing only `sets` doesn't refresh History, so saving an edit also rewrites the workout's own row. — `applyWorkoutChanges` in `repositories/workouts.ts`
+- **Form sheets and detents:** `presentation: 'formSheet'` with `sheetAllowedDetents` gives the native half-height sheet. — `src/app/_layout.tsx`
+- **`onLayout`:** a View's width is unknown until iOS lays it out, so the chart draws on the second pass. — `src/components/ui/line-chart.tsx`
+- **Transforms:** a sloped line is a thin View rotated around its left end (`transformOrigin`). — same file
+- **Anchors:** `unstable_settings.anchor` plus `withAnchor` puts the Progress list under an exercise opened from Today, so Back works. — `(tabs)/progress/_layout.tsx`
+- **Keyboard "Done" bar:** `InputAccessoryView` attaches to only the first matching field, once, so the bar from Milestone 3 never showed on set rows that loaded later. `inputAccessoryViewButtonLabel="Done"` on each field uses iOS's own bar. — `src/components/workout/set-row.tsx`
+- **Passing data to a sheet:** route params are strings, so the explanation object goes through a small store. — `src/stores/explanation.ts`
+
+### Open questions
+
+- _(add any from testing)_

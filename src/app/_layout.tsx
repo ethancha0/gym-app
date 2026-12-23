@@ -67,8 +67,17 @@ function RootNavigator() {
           options={{ presentation: 'fullScreenModal', gestureEnabled: false }}
         />
         <Stack.Screen
+          name="edit-workout"
+          // Same reason: Cancel and Save are explicit.
+          options={{ presentation: 'fullScreenModal', gestureEnabled: false }}
+        />
+        <Stack.Screen
           name="exercise-picker"
           options={{ ...sheetOptions, sheetAllowedDetents: [1] }}
+        />
+        <Stack.Screen
+          name="explanation"
+          options={{ ...sheetOptions, sheetAllowedDetents: [0.6, 1] }}
         />
         <Stack.Screen name="settings" options={{ title: 'Settings' }} />
         <Stack.Screen name="your-data" options={{ title: 'Your Data' }} />

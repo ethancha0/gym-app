@@ -1,13 +1,6 @@
 import { router, Stack } from 'expo-router';
 import { useEffect } from 'react';
-import {
-  ActionSheetIOS,
-  Alert,
-  InputAccessoryView,
-  Keyboard,
-  ScrollView,
-  View,
-} from 'react-native';
+import { ActionSheetIOS, Alert, Keyboard, ScrollView, View } from 'react-native';
 import { useShallow } from 'zustand/react/shallow';
 
 import { Button } from '@/components/ui/button';
@@ -15,7 +8,6 @@ import { IconButton } from '@/components/ui/icon-button';
 import { AppText } from '@/components/ui/text';
 import { ElapsedTime } from '@/components/workout/elapsed-time';
 import { ExerciseCard } from '@/components/workout/exercise-card';
-import { SET_INPUT_ACCESSORY_ID } from '@/components/workout/set-row';
 import { getActiveWorkout } from '@/db/repositories/workouts';
 import { formatVolume, parseReps, parseWeight, toLb } from '@/domain/format';
 import { useActiveWorkout } from '@/stores/active-workout';
@@ -36,13 +28,14 @@ export default function WorkoutScreen() {
   const summary = useActiveWorkout(
     useShallow((s) => {
       const all = Object.values(s.sets);
-      const done = all.filter((d) => d.completed);
+      const done = all.filter((d) => d.entry === 'done');
       const volume = done.reduce((sum, d) => {
         const w = parseWeight(d.weight);
         const r = parseReps(d.reps);
         return w != null && r != null ? sum + toLb(w, d.weightUnit) * r : sum;
       }, 0);
-      return { done: done.length, total: all.length, volume };
+      const partial = all.filter((d) => d.entry === 'needs_reps' || d.entry === 'needs_weight');
+      return { done: done.length, partial: partial.length, total: all.length, volume };
     }),
   );
   const finish = useActiveWorkout((s) => s.finish);
@@ -59,12 +52,19 @@ export default function WorkoutScreen() {
 
   function handleFinish() {
     Keyboard.dismiss();
-    const remaining = summary.total - summary.done;
+    const { done, partial, total } = summary;
+    const empty = total - done - partial;
+    const count = (n: number, what: string) => `${n} ${what} ${n === 1 ? 'set' : 'sets'}`;
+    // Half-filled sets come first: those are the ones you may have meant to log.
+    const dropped = [
+      partial > 0 && count(partial, 'half-filled'),
+      empty > 0 && count(empty, 'empty'),
+    ].filter(Boolean);
     const message =
-      summary.done === 0
-        ? 'No sets are checked off, so this workout will be discarded.'
-        : remaining > 0
-          ? `${remaining} unchecked ${remaining === 1 ? 'set' : 'sets'} will be removed.`
+      done === 0
+        ? 'No set has both pounds and reps, so this workout will be discarded.'
+        : dropped.length > 0
+          ? `${dropped.join(' and ')} won’t be saved.`
           : 'Save this workout to your history?';
     Alert.alert('Finish workout?', message, [
       { text: 'Keep Going', style: 'cancel' },
@@ -145,16 +145,6 @@ export default function WorkoutScreen() {
           <AppText>Add Exercise</AppText>
         </Button>
       </ScrollView>
-
-      {/* iOS number pads have no Return key; this bar sits on top of the
-          keyboard for every set field that references its nativeID. */}
-      <InputAccessoryView nativeID={SET_INPUT_ACCESSORY_ID}>
-        <View className="flex-row justify-end border-t border-separator bg-surface px-2">
-          <Button variant="plain" onPress={() => Keyboard.dismiss()}>
-            <AppText className="font-semibold">Done</AppText>
-          </Button>
-        </View>
-      </InputAccessoryView>
     </View>
   );
 }
