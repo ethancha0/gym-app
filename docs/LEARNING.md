@@ -191,3 +191,18 @@ One section per milestone: decisions, React Native concepts, and open questions.
 
 - **Derived state on a switch:** the store keeps the exercise's full history, so switching recalculates the suggestions in memory with no database read. — `setFocus` in `src/stores/active-workout.ts`
 - **Adding a nullable column** is the simplest migration: `ALTER TABLE … ADD` leaves existing rows alone, and old rows read as `null`. — `src/db/migrations/0007_set_focus.sql`
+
+---
+
+## Stopwatch since the last set
+
+### Decisions
+
+- **It counts up from the last finished set's `completed_at`**, which was already saved. Nothing to start or stop, no new column, and it survives closing the app. The countdown with a notification is still Milestone 4.
+- **A strip under the header, not a bar at the bottom.** The number pad covers the bottom of the screen right after reps are typed, which is when rest starts.
+- **Retyping a number within 15 seconds keeps the set's original time**, so fixing a typo doesn't restart it. — `doneTime` in `src/domain/progression.ts`
+
+### React Native concepts
+
+- **Fixed content next to a ScrollView:** there's no `position: sticky`; a View placed before the ScrollView in a column simply doesn't scroll. — `src/app/workout.tsx`
+- **Keep ticking state low in the tree:** only `ElapsedTime` re-renders each second, not the workout screen. — `src/components/workout/elapsed-time.tsx`

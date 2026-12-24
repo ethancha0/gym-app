@@ -4,10 +4,12 @@ import type { Effort, Equipment, Focus, WeightUnit } from '@/domain/exercise';
 import { formatWeight, parseReps, parseWeight, toLb } from '@/domain/format';
 import {
   defaultFocus,
+  doneTime,
   focusGuide,
   isWeightOptional,
   isWeightOptionalFor,
   setEntry,
+  type DoneTime,
   type FocusGuide,
   type Plan,
   type SetEntry,
@@ -47,7 +49,8 @@ import { onWorkoutFinished } from '@/lib/sheets-sync';
 // - Components subscribe with selectors (`useActiveWorkout(s => s.sets[id])`),
 //   so typing in one cell re-renders only that row, not the whole workout.
 
-export type SetDraft = {
+// DoneTime = when it became done. Finishing the workout drops sets without one.
+export type SetDraft = DoneTime & {
   id: number;
   exerciseOrder: number;
   // Text as typed; parsed into numbers when saved.
@@ -58,8 +61,6 @@ export type SetDraft = {
   entry: SetEntry;
   /** Extra info on an imported set, shown while editing: "60 s", "left side only". */
   detail: string | null;
-  /** When it first became done. Finishing the workout drops sets without one. */
-  completedAt: Date | null;
 };
 
 /** Which past sets the gray placeholders show. */
@@ -147,6 +148,7 @@ const emptySet = (id: number, exerciseOrder: number): SetDraft => ({
   entry: 'empty',
   detail: null,
   completedAt: null,
+  undone: null,
 });
 
 /** A temporary id for a set added while editing: -1, -2, … */
@@ -183,6 +185,13 @@ function saveEffort(s: State, exerciseOrder: number) {
   const lastDone = group.setIds.findLast((id) => s.sets[id]?.entry === 'done') ?? null;
   setExerciseEffort(s.workoutId, exerciseOrder, lastDone, group.effort);
 }
+
+/** When the most recent set was finished (ms), for the stopwatch, or null. */
+export const selectLastSetAt = (s: State): number | null =>
+  Object.values(s.sets).reduce<number | null>(
+    (last, d) => (d.completedAt && +d.completedAt > (last ?? 0) ? +d.completedAt : last),
+    null,
+  );
 
 /** "Best at 155" and the like for one set, or null. */
 export function selectRecordTag(s: State, setId: number): string | null {
@@ -251,6 +260,7 @@ export const useActiveWorkout = create<State & Actions>()((set, get) => ({
             .filter(Boolean)
             .join(' · ') || null,
         completedAt: s.completedAt,
+        undone: null,
       };
     }
 
@@ -343,7 +353,7 @@ export const useActiveWorkout = create<State & Actions>()((set, get) => ({
     if (!group) return;
     const draft = { ...before, [field]: text };
     draft.entry = setEntry(draft.weight, draft.reps, group.weightOptional);
-    draft.completedAt = draft.entry === 'done' ? (before.completedAt ?? new Date()) : null;
+    Object.assign(draft, doneTime(before, draft.entry, new Date()));
     // Spread to create new objects: Zustand (like React state) detects
     // changes by reference, so mutating in place wouldn't re-render.
     set((s) => ({ sets: { ...s.sets, [setId]: draft } }));

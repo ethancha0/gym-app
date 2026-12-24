@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ComponentProps } from 'react';
 
 import { AppText } from '@/components/ui/text';
 import { formatElapsed } from '@/domain/format';
@@ -8,7 +8,10 @@ import { formatElapsed } from '@/domain/format';
  * (now − startedAt) instead of counting ticks: JS timers pause while the app
  * is in the background, so a tick counter would fall behind.
  */
-export function ElapsedTime({ startedAt }: { startedAt: Date }) {
+export function ElapsedTime({
+  startedAt,
+  ...text
+}: { startedAt: Date } & Omit<ComponentProps<typeof AppText>, 'children'>) {
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -17,7 +20,7 @@ export function ElapsedTime({ startedAt }: { startedAt: Date }) {
   }, []);
 
   return (
-    <AppText variant="headline" numeric>
+    <AppText variant="headline" numeric {...text}>
       {formatElapsed(now - startedAt.getTime())}
     </AppText>
   );

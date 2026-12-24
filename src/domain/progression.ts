@@ -47,6 +47,30 @@ export function setEntry(weightText: string, repsText: string, weightOptional: b
   return hasWeight || weightText.trim() !== '' || repsText.trim() !== '' ? 'needs_reps' : 'empty';
 }
 
+/** Retyping a number within this long is a correction, not a new set. */
+export const RETYPE_MS = 15_000;
+
+export type DoneTime = {
+  /** When it first became done, or null if it isn't. */
+  completedAt: Date | null;
+  /** The time it had before a number was cleared, and when that happened. */
+  undone: { completedAt: Date; at: Date } | null;
+};
+
+/**
+ * When a set counts as finished, after each keystroke. Changing 8 to 10 clears
+ * the field for a moment; that keeps the original time, so fixing a typo
+ * doesn't restart the stopwatch.
+ */
+export function doneTime(before: DoneTime, entry: SetEntry, now: Date): DoneTime {
+  const { completedAt, undone } = before;
+  if (entry !== 'done') {
+    return { completedAt: null, undone: completedAt ? { completedAt, at: now } : undone };
+  }
+  const retyped = undone && Number(now) - Number(undone.at) < RETYPE_MS;
+  return { completedAt: completedAt ?? (retyped ? undone.completedAt : now), undone: null };
+}
+
 /**
  * Bodyweight equipment, or logged without weight (blank or 0) last time. The second part
  * covers imported exercises whose equipment was guessed wrong.

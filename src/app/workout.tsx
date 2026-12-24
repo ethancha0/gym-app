@@ -8,6 +8,7 @@ import { IconButton } from '@/components/ui/icon-button';
 import { AppText } from '@/components/ui/text';
 import { ElapsedTime } from '@/components/workout/elapsed-time';
 import { ExerciseCard } from '@/components/workout/exercise-card';
+import { RestStopwatch } from '@/components/workout/rest-stopwatch';
 import { getActiveWorkout } from '@/db/repositories/workouts';
 import { formatVolume, parseReps, parseWeight, toLb } from '@/domain/format';
 import { useActiveWorkout } from '@/stores/active-workout';
@@ -111,6 +112,10 @@ export default function WorkoutScreen() {
           ),
         }}
       />
+
+      {/* Above the list, not in it, so it stays put while scrolling and the
+          keyboard can't cover it. */}
+      <RestStopwatch />
 
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"

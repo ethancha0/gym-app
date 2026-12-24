@@ -1,5 +1,6 @@
 import {
   defaultFocus,
+  doneTime,
   focusGuide,
   isWeightOptional,
   isWeightOptionalFor,
@@ -29,6 +30,27 @@ describe('setEntry', () => {
     expect(setEntry('25', '8', true)).toBe('done');
     expect(setEntry('25', '', true)).toBe('needs_reps');
     expect(setEntry('2.5.5', '8', true)).toBe('needs_weight');
+  });
+});
+
+describe('doneTime', () => {
+  const at = (seconds: number) => new Date(+NOW + seconds * 1000);
+  const none = { completedAt: null, undone: null };
+
+  it('stamps a set when it becomes done, and keeps that time', () => {
+    expect(doneTime(none, 'needs_reps', at(0))).toEqual(none);
+    const done = doneTime(none, 'done', at(1));
+    expect(done.completedAt).toEqual(at(1));
+    // The second digit of "12".
+    expect(doneTime(done, 'done', at(2)).completedAt).toEqual(at(1));
+  });
+  it('keeps the time when a number is retyped, but not when it is redone later', () => {
+    const cleared = doneTime({ completedAt: at(0), undone: null }, 'needs_reps', at(100));
+    expect(cleared.completedAt).toBeNull();
+    // Another keystroke while it's still unfinished doesn't lose it.
+    const typing = doneTime(cleared, 'needs_reps', at(103));
+    expect(doneTime(typing, 'done', at(105)).completedAt).toEqual(at(0));
+    expect(doneTime(typing, 'done', at(160)).completedAt).toEqual(at(160));
   });
 });
 
